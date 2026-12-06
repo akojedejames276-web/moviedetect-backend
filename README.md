@@ -37,3 +37,12 @@ See streams.example.json for the stream manifest shape. Multicurrency display, p
 - Confirm commercial rights to artwork, asset delivery, and all launch content.
 
 The backend Render Blueprint uses the Starter service plan and a 1 GB persistent disk. Review the recurring service and disk costs in Render before provisioning.
+
+### Supabase PostgreSQL
+
+Apply `postgres.sql` once to the target Supabase project. It creates an empty, private
+`moviedetect` schema for the existing application-managed accounts and billing.
+Use the **Session pooler** connection string from Supabase Connect as the
+`DATABASE_URL` secret on the Render backend. Use a URL-encoded database password.
+The backend uses verified TLS and switches to PostgreSQL when this variable is set.
+SQLite remains the local default when the variable is absent.

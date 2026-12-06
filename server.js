@@ -75,7 +75,7 @@ createServer(async (req,res) => {
       const item=resolvePlayback(kind,url.searchParams.get('id'));
       if(!item)return json(res,404,{error:'No playable stream is available.'});
       if(!canViewTerritory(item,req.headers))return json(res,451,{error:'Playback is unavailable in your region.'});
-      if(!accessGranted(getUser(req),item.access))return json(res,403,{error:'This stream requires an active membership.'});
+      if(!await accessGranted(await getUser(req),item.access))return json(res,403,{error:'This stream requires an active membership.'});
       return json(res,200,{stream:item.stream});
     }
     if(req.method==='POST' && path==='/api/transcribe'){

@@ -1,31 +1,12 @@
 import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
-import { db, getUser } from './accounts.js';
+import { getUser } from './accounts.js';
+import { db } from './database.js';
 import { plans, prices } from './catalog.js';
 import { baseUrl, stripeReady, stripeTestMode } from './integrations.js';
 
 const planKeys=['free','movies','live','all'];
-db.exec(`CREATE TABLE IF NOT EXISTS memberships (
- id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), plan INTEGER NOT NULL,
- currency TEXT NOT NULL, amount INTEGER NOT NULL, split INTEGER NOT NULL, started TEXT NOT NULL,
- paid INTEGER NOT NULL DEFAULT 0, sandbox INTEGER NOT NULL, term INTEGER NOT NULL DEFAULT 3
-);
-CREATE TABLE IF NOT EXISTS membership_payments (
- membership_id TEXT NOT NULL, step INTEGER NOT NULL, provider_id TEXT NOT NULL UNIQUE,
- PRIMARY KEY(membership_id,step)
-);
-CREATE TABLE IF NOT EXISTS checkout_sessions (
- membership_id TEXT NOT NULL, step INTEGER NOT NULL, session_id TEXT NOT NULL,
- PRIMARY KEY(membership_id,step)
-);`);
-db.exec('BEGIN IMMEDIATE');
-try {
-  if(!db.prepare('PRAGMA table_info(memberships)').all().some(column=>column.name==='term'))
-    db.exec('ALTER TABLE memberships ADD COLUMN term INTEGER NOT NULL DEFAULT 3');
-  db.exec('COMMIT');
-}catch(error){db.exec('ROLLBACK');throw error;}
 const memberById=db.prepare('SELECT * FROM memberships WHERE id=?');
 const memberByUser=db.prepare('SELECT * FROM memberships WHERE user_id=? ORDER BY started DESC');
-const receipt=db.prepare('SELECT 1 FROM membership_payments WHERE provider_id=?');
 const sessionByStep=db.prepare('SELECT session_id FROM checkout_sessions WHERE membership_id=? AND step=?');
 const saveSession=db.prepare('INSERT INTO checkout_sessions VALUES (?,?,?) ON CONFLICT(membership_id,step) DO UPDATE SET session_id=excluded.session_id');
 
@@ -79,9 +60,9 @@ function describe(order,now=new Date().toISOString()){
     amountDue:nextDue?stepAmount(order,order.paid):0
   };
 }
-export function accessGranted(user,required){
+export async function accessGranted(user,required){
   if(required==='free') return true;
-  return Boolean(user && memberByUser.all(user.id).some(order=>{
+  return Boolean(user && (await memberByUser.all(user.id)).some(order=>{
     const state=describe(order);
     return state.active && !state.sandbox && [required,'all'].includes(state.planKey);
   }));
@@ -101,7 +82,7 @@ async function stripeSession(order,user){
   const key=order.id+':'+step;
   if(pending.has(key)) return pending.get(key);
   const fn=(async()=>{
-    const previous=sessionByStep.get(order.id,step)?.session_id;
+    const previous=(await sessionByStep.get(order.id,step))?.session_id;
     if(previous){
       const session=await stripe('checkout/sessions/'+encodeURIComponent(previous));
       if(session.status==='open' && session.url) return session.url;
@@ -114,23 +95,21 @@ async function stripeSession(order,user){
       'line_items[0][price_data][unit_amount]':String(stepAmount(order,step)),
       'line_items[0][price_data][product_data][name]':'MovieDetect '+membershipName(order.plan,order.term)+(order.split?' · installment '+(step+1):' · '+order.term+' month access')
     },key+':'+(previous||'initial'));
-    saveSession.run(order.id,step,session.id);
+    await saveSession.run(order.id,step,session.id);
     return session.url;
   })();
   pending.set(key,fn);
   try{return await fn;}finally{pending.delete(key);}
 }
-function settle(order,step,providerId){
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const fresh=memberById.get(order.id);
-    if(fresh?.paid===step && !receipt.get(providerId)){
-      db.prepare('INSERT INTO membership_payments VALUES (?,?,?)').run(order.id,step,providerId);
-      db.prepare('UPDATE memberships SET paid=paid+1 WHERE id=? AND paid=?').run(order.id,step);
+async function settle(order,step,providerId){
+  return db.transaction(async tx=>{
+    const fresh=await tx.prepare('SELECT * FROM memberships WHERE id=?').get(order.id);
+    if(fresh?.paid===step){
+      const inserted=await tx.prepare('INSERT INTO membership_payments VALUES (?,?,?) ON CONFLICT DO NOTHING RETURNING step').get(order.id,step,providerId);
+      if(inserted)await tx.prepare('UPDATE memberships SET paid=paid+1 WHERE id=? AND paid=?').run(order.id,step);
     }
-    db.exec('COMMIT');
-  } catch(error){db.exec('ROLLBACK');throw error;}
-  return describe(memberById.get(order.id));
+    return describe(await tx.prepare('SELECT * FROM memberships WHERE id=?').get(order.id));
+  });
 }
 function verifiedWebhook(raw,signature){
   const pairs=String(signature||'').split(',').map(item=>item.split('='));
@@ -147,34 +126,34 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
     const event=JSON.parse(raw.toString('utf8'));
     if(['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(event.type)){
       const session=event.data.object;
-      const order=memberById.get(String(session.metadata?.membership||''));
+      const order=await memberById.get(String(session.metadata?.membership||''));
       const step=Number(session.metadata?.step);
       if(order && Boolean(order.sandbox)===!session.livemode && Number.isInteger(step) && step>=0 && step<(order.split?3:1) &&
          session.payment_status==='paid' && session.amount_total===stepAmount(order,step) &&
-         session.currency===order.currency.toLowerCase() && sessionByStep.get(order.id,step)?.session_id===session.id){
-        settle(order,step,session.id);
+         session.currency===order.currency.toLowerCase() && (await sessionByStep.get(order.id,step))?.session_id===session.id){
+        await settle(order,step,session.id);
       }
     }
     return json(res,200,{received:true});
   }
-  const user=getUser(req);
+  const user=await getUser(req);
   if(!user)return json(res,401,{error:'Sign in to manage a membership.'});
-  if(path==='/api/billing/memberships'&&req.method==='GET')return json(res,200,{memberships:memberByUser.all(user.id).map(order=>describe(order))});
+  if(path==='/api/billing/memberships'&&req.method==='GET')return json(res,200,{memberships:(await memberByUser.all(user.id)).map(order=>describe(order))});
   if(path!=='/api/billing/checkout'||req.method!=='POST')return json(res,404,{error:'Not found'});
   const {id,plan,currency,split,term=3}=await readBody(req);
   let order;
   if(typeof id==='string'){
-    order=memberById.get(id);
+    order=await memberById.get(id);
     if(!order||order.user_id!==user.id)return json(res,404,{error:'Membership not found.'});
   }else{
     if(!validPlan(plan,currency,split,term))return json(res,400,{error:'Select a valid plan and currency.'});
     const sandbox=Number(!stripeReady||stripeTestMode);
-    order=memberByUser.all(user.id).find(item=>item.plan===plan&&item.term===term&&item.currency===currency&&item.split===Number(split)&&item.sandbox===sandbox&&(describe(item).canPay||describe(item).active));
+    order=(await memberByUser.all(user.id)).find(item=>item.plan===plan&&item.term===term&&item.currency===currency&&item.split===Number(split)&&item.sandbox===sandbox&&(describe(item).canPay||describe(item).active));
     if(!order){
       const key=randomUUID();
-      db.prepare('INSERT INTO memberships (id,user_id,plan,currency,amount,split,started,sandbox,term) VALUES (?,?,?,?,?,?,?,?,?)')
+      await db.prepare('INSERT INTO memberships (id,user_id,plan,currency,amount,split,started,sandbox,term) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(key,user.id,plan,currency,storedAmount(plan,currency,term),Number(split),new Date().toISOString(),sandbox,term);
-      order=memberById.get(key);
+      order=await memberById.get(key);
     }
   }
   if(!describe(order).canPay) return json(res,409,{error:'No installment is due for this membership.'});
@@ -185,5 +164,5 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
     } catch{return json(res,502,{error:'Checkout is temporarily unavailable.'});}
   }
   if(!order.sandbox)return json(res,503,{error:'The payment provider is not configured.'});
-  return json(res,200,{membership:settle(order,order.paid,'sandbox:'+order.id+':'+order.paid)});
+  return json(res,200,{membership:await settle(order,order.paid,'sandbox:'+order.id+':'+order.paid)});
 }
