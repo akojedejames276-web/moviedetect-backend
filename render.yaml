@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: moviedetect-api
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run check
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: moviedetect-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: MOVIEDETECT_DATABASE
+        value: /var/data/moviedetect.db
+      - key: MOVIEDETECT_PROXY_TOKEN
+        sync: false
+      - key: MOVIEDETECT_BASE_URL
+        sync: false

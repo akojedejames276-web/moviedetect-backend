@@ -1,5 +1,7 @@
 # MovieDetect backend
 
+GML Prod1
+
 Node.js 24 API service for accounts, title search and feedback, regional viewing options, playback entitlements, and billing. The frontend serves the public UI. This repository contains no user database or credentials.
 
 ## Run and deploy
@@ -33,3 +35,5 @@ See streams.example.json for the stream manifest shape. Multicurrency display, p
 - Verify approved providers, playback rights, actual streams, and checkout in each enabled market.
 - Verify recovery email through the configured sender and catalog availability through TMDB.
 - Confirm commercial rights to artwork, asset delivery, and all launch content.
+
+The backend Render Blueprint uses the Starter service plan and a 1 GB persistent disk. Review the recurring service and disk costs in Render before provisioning.
