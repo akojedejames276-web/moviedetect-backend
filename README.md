@@ -77,3 +77,5 @@ payment mode, and each installment is initiated by the customer. Introducing
 auto-renewal would require an opt-in Stripe Billing subscription flow with
 recurring Prices, an explicit renewal policy, and separate subscription and
 invoice webhook handlers.
+
+Set `MOVIEDETECT_WATCHMODE_KEY` on the backend to enable regional provider links for mapped titles. TMDB/JustWatch listings remain available independently.

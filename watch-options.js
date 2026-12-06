@@ -8,19 +8,55 @@ const identifiers={
   wednesday:119051,severance:95396,andor:83867,silo:125988,penguin:194764,fallout:106379,
   shogun:126308,arcane:94605,dark:70523,invincible:95557,'stranger-things':66732
 };
-export const providerReady=Boolean(process.env.MOVIEDETECT_TMDB_TOKEN);
+const tmdbToken=process.env.MOVIEDETECT_TMDB_TOKEN;
+const watchmodeKey=process.env.MOVIEDETECT_WATCHMODE_KEY;
+export const providerReady=Boolean(tmdbToken||watchmodeKey);
+const watchmodeCache=new Map();
+const sourceTypes=new Map([['sub','Subscription'],['free','Free'],['ads','With ads'],['rent','Rent'],['buy','Buy'],['tve','TV subscription']]);
+async function watchmodeSources(type,id,country){
+  const key=type+'-'+id+':'+country;
+  const cached=watchmodeCache.get(key);
+  if(cached?.until>Date.now())return cached.promise;
+  const promise=(async()=>{
+    const url=new URL('https://api.watchmode.com/v1/title/'+type+'-'+id+'/sources/');
+    url.searchParams.set('regions',country);
+    const response=await fetch(url,{headers:{'X-API-Key':watchmodeKey,Accept:'application/json'},signal:AbortSignal.timeout(4500)});
+    if([400,403,404,422].includes(response.status))return [];
+    if(!response.ok)throw new Error('Watchmode provider lookup failed');
+    const records=await response.json();
+    if(!Array.isArray(records))return [];
+    const seen=new Set();
+    return records.flatMap(record=>{
+      const method=sourceTypes.get(record.type);
+      if(record.region!==country||!method||typeof record.name!=='string')return [];
+      try{
+        const url=new URL(record.web_url);
+        if(url.protocol!=='https:'||url.username||url.password)return [];
+        const key=record.name.toLowerCase()+':'+method;
+        if(seen.has(key))return [];
+        seen.add(key);
+        return [{name:record.name,method,url:url.href}];
+      }catch{return [];}
+    }).slice(0,24);
+  })();
+  if(watchmodeCache.size>=500)watchmodeCache.delete(watchmodeCache.keys().next().value);
+  watchmodeCache.set(key,{until:Date.now()+3600000,promise});
+  try{return await promise;}
+  catch(error){
+    watchmodeCache.set(key,{until:Date.now()+60000,promise:Promise.resolve([])});
+    throw error;
+  }
+}
 const cache=new Map();
 function providerList(items){
   return (items||[]).flatMap(item=>typeof item.provider_name==='string'?[item.provider_name]:[]).slice(0,16);
 }
-export async function watchOptions(title,country){
-  const id=identifiers[title.id];
-  if(!providerReady||!Number.isInteger(id))return {configured:providerReady,available:false};
-  const key=title.id;
+async function tmdbSources(type,id,country){
+  const key=type+'-'+id;
   let cached=cache.get(key);
   if(!cached || cached.until<=Date.now()){
-    const response=await fetch('https://api.themoviedb.org/3/'+(title.type==='tv'?'tv':'movie')+'/'+id+'/watch/providers',{
-      headers:{Authorization:'Bearer '+process.env.MOVIEDETECT_TMDB_TOKEN,Accept:'application/json'},signal:AbortSignal.timeout(6000)
+    const response=await fetch('https://api.themoviedb.org/3/'+type+'/'+id+'/watch/providers',{
+      headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(6000)
     });
     if(!response.ok)throw new Error('Watch provider lookup failed');
     cached={until:Date.now()+3600000,results:(await response.json()).results||{}};
@@ -35,5 +71,23 @@ export async function watchOptions(title,country){
     ['Buy',providerList(result.buy)]
   ].filter(([,items])=>items.length):[];
   const link=typeof result?.link==='string' && /^https:\/\/(?:www\.)?themoviedb\.org\//.test(result.link)?result.link:null;
-  return {configured:true,available:Boolean(groups.length&&link),groups,link};
+  return {groups:link?groups:[],link:groups.length?link:null};
+}
+
+
+export async function watchOptions(title,country){
+  const id=identifiers[title.id];
+  if(!providerReady||!Number.isInteger(id))return {configured:providerReady,available:false};
+  const type=title.type==='tv'?'tv':'movie';
+  const [tmdb,watchmode]=await Promise.allSettled([
+    tmdbToken?tmdbSources(type,id,country):null,
+    watchmodeKey?watchmodeSources(type,id,country):[]
+  ]);
+  const groups=tmdb.value?.groups||[];
+  const tmdbLink=tmdb.value?.link||null;
+  const sources=watchmode.value||[];
+  const link=tmdbLink||sources[0]?.url||null;
+  if(!link&&((tmdbToken&&tmdb.status==='rejected')||(watchmodeKey&&watchmode.status==='rejected')))
+    throw new Error('Regional provider lookup unavailable');
+  return {configured:true,available:Boolean(link),groups,link,tmdbLink,sources};
 }
