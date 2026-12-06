@@ -69,6 +69,29 @@ async function rank(clue,language){
   const results=matchCatalog(clue,titles);
   return {results,engine:'local-clue-matching',followUp:results.length>1?'Do you remember a line, cast member, or another detail?':''};
 }
+const recommendationCache=new Map();
+let recommendationRetryAt=0;
+async function titleRecommendations(title,language){
+  const key=title.id+':'+language;
+  const cached=recommendationCache.get(key);
+  if(cached?.until>Date.now())return cached.promise;
+  if(!aiReady||Date.now()<recommendationRetryAt)return {engine:'catalog',ids:[]};
+  const matches=titles.filter(item=>item.id!==title.id&&(item.type||'movie')===(title.type||'movie')&&!item.sample);
+  const genres=new Set(title.genres||[title.genre]);
+  const related=matches.filter(item=>(item.genres||[item.genre]).some(genre=>genres.has(genre)))
+    .sort((a,b)=>(b.rating||0)-(a.rating||0)).slice(0,5);
+  const candidates=matches.filter(item=>!related.includes(item));
+  const promise=aiRank('Recommend other titles for a viewer who enjoyed '+title.title+
+    '. Consider its story, genre, and mood: '+title.description,candidates,language).then(result=>({
+      engine:'ai-catalog',ids:result.results.map(item=>item.id)
+    })).catch(()=>{
+      recommendationCache.delete(key);
+      recommendationRetryAt=Date.now()+60000;
+      return {engine:'catalog',ids:[]};
+    });
+  recommendationCache.set(key,{until:Date.now()+3600000,promise});
+  return promise;
+}
 createServer(async (req,res) => {
   try {
     const url = new URL(req.url,'http://localhost');
@@ -123,6 +146,13 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {
       const title=titles.find(item=>item.id===path.split('/').at(-1));
       return title ? json(res,200,{movie:title,source:'sample'}) : json(res,404,{error:'Title not found'});
+    }
+    if(req.method==='GET'&&path==='/api/title-recommendations'){
+      const title=titles.find(item=>item.id===url.searchParams.get('id'));
+      const language=url.searchParams.get('language');
+      if(!title)return json(res,404,{error:'Title not found'});
+      if(limited(req,path,45))return json(res,429,{error:'Try again in a minute.'});
+      return json(res,200,await titleRecommendations(title,['en','es','fr'].includes(language)?language:'en'));
     }
     if (req.method === 'GET' && path === '/api/catalog') return json(res,200,{ titles, prices, plans, premiumPrices, playable:availableTitleIds() });
     if (req.method === 'POST' && ['/api/detect','/api/search/text','/api/search/refine'].includes(path)) {
