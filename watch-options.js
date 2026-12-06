@@ -13,6 +13,24 @@ const watchmodeKey=process.env.MOVIEDETECT_WATCHMODE_KEY;
 export const providerReady=Boolean(tmdbToken||watchmodeKey);
 const watchmodeCache=new Map();
 const sourceTypes=new Map([['sub','Subscription'],['free','Free'],['ads','With ads'],['rent','Rent'],['buy','Buy'],['tve','TV subscription']]);
+let watchmodeLogoCache;
+async function watchmodeLogos(){
+  if(watchmodeLogoCache?.until>Date.now())return watchmodeLogoCache.promise;
+  const promise=(async()=>{
+    const response=await fetch('https://api.watchmode.com/v1/sources/',{
+      headers:{'X-API-Key':watchmodeKey,Accept:'application/json'},signal:AbortSignal.timeout(3000)
+    });
+    if(!response.ok)throw new Error('Watchmode provider logos unavailable');
+    return new Map((await response.json()).flatMap(item=>
+      /^https:\/\/cdn\.watchmode\.com\/provider_logos\/[A-Za-z0-9._%/-]+$/.test(item.logo_100px||'')?
+        [[item.id,item.logo_100px]]:[]));
+  })().catch(()=>{
+    watchmodeLogoCache.until=Date.now()+60000;
+    return new Map();
+  });
+  watchmodeLogoCache={until:Date.now()+86400000,promise};
+  return promise;
+}
 async function watchmodeSources(type,id,country){
   const key=type+'-'+id+':'+country;
   const cached=watchmodeCache.get(key);
@@ -35,7 +53,7 @@ async function watchmodeSources(type,id,country){
         const key=record.name.toLowerCase()+':'+method;
         if(seen.has(key))return [];
         seen.add(key);
-        return [{name:record.name,method,url:url.href}];
+        return [{name:record.name,method,url:url.href,providerId:record.source_id}];
       }catch{return [];}
     }).slice(0,24);
   })();
@@ -71,7 +89,10 @@ async function tmdbSources(type,id,country){
     ['Buy',providerList(result.buy)]
   ].filter(([,items])=>items.length):[];
   const link=typeof result?.link==='string' && /^https:\/\/(?:www\.)?themoviedb\.org\//.test(result.link)?result.link:null;
-  return {groups:link?groups:[],link:groups.length?link:null};
+  const logos=Object.fromEntries(['flatrate','free','ads','rent','buy'].flatMap(group=>(result?.[group]||[]).flatMap(item=>
+    typeof item.provider_name==='string'&&/^\/[A-Za-z0-9]+\.(png|jpg|webp)$/.test(item.logo_path||'')?
+      [[item.provider_name,'https://image.tmdb.org/t/p/w92'+item.logo_path]]:[])));
+  return {groups:link?groups:[],link:groups.length?link:null,logos};
 }
 
 
@@ -85,9 +106,14 @@ export async function watchOptions(title,country){
   ]);
   const groups=tmdb.value?.groups||[];
   const tmdbLink=tmdb.value?.link||null;
-  const sources=watchmode.value||[];
+  const logos=tmdb.value?.logos||{};
+  const records=watchmode.value||[];
+  const watchmodeIcons=records.length?await watchmodeLogos():new Map();
+  const sources=records.map(({providerId,...record})=>({
+    ...record,logo:watchmodeIcons.get(providerId)||logos[record.name]||null
+  }));
   const link=tmdbLink||sources[0]?.url||null;
   if(!link&&((tmdbToken&&tmdb.status==='rejected')||(watchmodeKey&&watchmode.status==='rejected')))
     throw new Error('Regional provider lookup unavailable');
-  return {configured:true,available:Boolean(link),groups,link,tmdbLink,sources};
+  return {configured:true,available:Boolean(link),groups,link,tmdbLink,sources,logos};
 }
