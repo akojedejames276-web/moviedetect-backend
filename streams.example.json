@@ -1,0 +1,22 @@
+{
+  "events": [
+    {
+      "id": "partner-match",
+      "type": "Football",
+      "title": "Licensed match",
+      "start": "2030-01-01T19:00:00Z",
+      "end": "2030-01-01T21:00:00Z",
+      "access": "live",
+      "countries": ["CA"],
+      "stream": {"type": "provider", "url": "https://example.com/match"},
+      "replay": {"type": "provider", "url": "https://example.com/replay"}
+    }
+  ],
+  "titles": [
+    {
+      "id": "bunny",
+      "access": "free",
+      "stream": {"type": "provider", "url": "https://peach.blender.org/"}
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { createHash,timingSafeEqual } from 'node:crypto';
+import { matchCatalog } from './matcher.js';
+import { viewerApi } from './viewer.js';
+import { accountApi,getUser } from './accounts.js';
+import { titles, prices, plans } from './catalog.js';
+import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
+import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
+import { providerReady,watchOptions } from './watch-options.js';
+import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory } from './playback.js';
+
+const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
+const proxySecret=process.env.MOVIEDETECT_PROXY_TOKEN;
+const hash=value=>createHash('sha256').update(value).digest();
+const proxyHash=proxySecret?hash(proxySecret):null;
+function permitted(req,path){
+  if(!proxyHash || path==='/api/health' || path==='/api/billing/webhook')return true;
+  const supplied=req.headers['x-moviedetect-proxy'];
+  return typeof supplied==='string'&&timingSafeEqual(proxyHash,hash(supplied));
+}
+const json = (res,status,data) => { res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); res.end(JSON.stringify(data)); };
+async function readRaw(req,limit=8192) {
+  const chunks=[];
+  let size=0;
+  for await (const chunk of req) {
+    size+=chunk.length;
+    if(size>limit)throw new Error('Request is too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+async function readBody(req){return JSON.parse((await readRaw(req)).toString('utf8'));}
+const limits=new Map();
+function limited(req,key,maximum){
+  const now=Date.now();
+  const identifier=key+':'+req.socket.remoteAddress;
+  const old=limits.get(identifier);
+  if(limits.size>1000)for(const [id,entry] of limits)if(entry.until<=now)limits.delete(id);
+  const entry=old&&old.until>now?old:{count:0,until:now+60000};
+  entry.count++;
+  limits.set(identifier,entry);
+  return entry.count>maximum;
+}
+const audioFormats={'audio/webm':'webm','video/webm':'webm','audio/mp4':'m4a','audio/mpeg':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/ogg':'ogg','audio/flac':'flac'};
+async function rank(clue,language){
+  if(aiReady){
+    try{return await aiRank(clue,titles,['en','fr','es'].includes(language)?language:'en');}catch {}
+  }
+  const results=matchCatalog(clue,titles);
+  return {results,engine:'local-clue-matching',followUp:results.length>1?'Do you remember a line, cast member, or another detail?':''};
+}
+createServer(async (req,res) => {
+  try {
+    const url = new URL(req.url,'http://localhost');
+    const path=url.pathname;
+    if(!permitted(req,path))return json(res,403,{error:'Use the MovieDetect frontend to access this API.'});
+    if(path==='/api/offline-matcher.js' && req.method==='GET'){
+      res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Content-Length':matcherSource.length,'Cache-Control':'no-cache'});
+      return res.end(matcherSource);
+    }
+    if(req.method==='GET' && path==='/api/watch-options'){
+      const country=url.searchParams.get('country')||'';
+      const title=titles.find(item=>item.id===url.searchParams.get('id'));
+      if(!title||! /^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a title and market.'});
+      if(providerReady&&limited(req,'providers',100))return json(res,429,{error:'Too many provider requests.'});
+      try {return json(res,200,await watchOptions(title,country));}
+      catch{return json(res,502,{error:'Watch providers are temporarily unavailable.'});}
+    }
+    if(path==='/api/viewer'||path.startsWith('/api/viewer/'))return await viewerApi(req,res,path,readBody,json);
+    if(path.startsWith('/api/billing/'))return await billingApi(req,res,path,readBody,readRaw,json);
+    if(req.method==='GET' && path==='/api/playback'){
+      const kind=url.searchParams.get('kind');
+      if(!['title','event'].includes(kind))return json(res,400,{error:'Choose a title or event.'});
+      const item=resolvePlayback(kind,url.searchParams.get('id'));
+      if(!item)return json(res,404,{error:'No playable stream is available.'});
+      if(!canViewTerritory(item,req.headers))return json(res,451,{error:'Playback is unavailable in your region.'});
+      if(!accessGranted(getUser(req),item.access))return json(res,403,{error:'This stream requires an active membership.'});
+      return json(res,200,{stream:item.stream});
+    }
+    if(req.method==='POST' && path==='/api/transcribe'){
+      if(!aiReady)return json(res,503,{error:'Audio file transcription requires a configured provider.'});
+      if(limited(req,'audio',20))return json(res,429,{error:'Too many transcription requests. Try again shortly.'});
+      const mime=String(req.headers['content-type']||'').split(';')[0];
+      const ext=Object.hasOwn(audioFormats,mime)?audioFormats[mime]:null;
+      if(!ext)return json(res,415,{error:'Choose an MP3, M4A, WAV, Ogg, FLAC, or WebM audio file.'});
+      try {
+        const text=await transcribe(await readRaw(req,8*1024*1024),{mime,ext});
+        return json(res,200,{text});
+      } catch{return json(res,502,{error:'Unable to transcribe the recording. Try a shorter recording or text.'});}
+    }
+    if(req.method==='POST' && ['/api/auth/recover','/api/auth/signin','/api/auth/signup'].includes(path) && limited(req,path,45))return json(res,429,{error:'Too many requests. Try again shortly.'});
+    if(req.method==='POST'&&path==='/api/title-feedback'&&limited(req,path,12))
+      return json(res,429,{error:'Too many feedback submissions. Try again shortly.'});
+    if (path.startsWith('/api/auth/') || ['/api/watchlist','/api/contact','/api/title-feedback'].includes(path)) return await accountApi(req,res,path,readBody,json,titles);
+    if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
+    if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
+      search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
+      ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+    });
+    if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
+    if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {
+      const title=titles.find(item=>item.id===path.split('/').at(-1));
+      return title ? json(res,200,{movie:title,source:'sample'}) : json(res,404,{error:'Title not found'});
+    }
+    if (req.method === 'GET' && path === '/api/catalog') return json(res,200,{ titles, prices, plans, premiumPrices, playable:availableTitleIds() });
+    if (req.method === 'POST' && ['/api/detect','/api/search/text','/api/search/refine'].includes(path)) {
+      const payload = await readBody(req);
+      const clue = path.endsWith('/refine') ? [payload.query,payload.answer].filter(value=>typeof value==='string').join(' ') : payload.clue ?? payload.query;
+      if (typeof clue !== 'string' || !clue.trim() || clue.length > 1000) return json(res,400,{error:'Enter a clue of up to 1,000 characters.'});
+      if(aiReady && limited(req,'search',90))return json(res,429,{error:'Too many AI searches. Try again shortly.'});
+      return json(res,200,await rank(clue,payload.language));
+    }
+    if (req.method === 'POST' && path === '/api/quote') {
+      const { plan, currency, split, term=3 } = await readBody(req);
+      if(!validPlan(plan,currency,split,term))return json(res,400,{error:'Select a valid plan and currency.'});
+      return json(res,200,getQuote(plan,currency,split,term));
+    }
+    return json(res,404,{error:'Not found'});
+  } catch {
+    if (!res.headersSent) json(res,400,{error:'Unable to process this request.'});
+    else res.end();
+  }
+}).listen(Number(process.env.PORT || 4100),'0.0.0.0');

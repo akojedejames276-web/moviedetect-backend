@@ -1,0 +1,35 @@
+# MovieDetect backend
+
+Node.js 24 API service for accounts, title search and feedback, regional viewing options, playback entitlements, and billing. The frontend serves the public UI. This repository contains no user database or credentials.
+
+## Run and deploy
+
+Run npm start. The default port is 4100. Copy .env.example to .env for local development. Without provider credentials the service uses the bundled catalog and test billing.
+
+On Render, create a Node 24 web service using npm start and health check path /api/health. Mount a persistent disk, and set MOVIEDETECT_DATABASE=/var/data/moviedetect.db for that mount. Run one backend instance with SQLite, or migrate to a shared database before adding replicas. Set MOVIEDETECT_BASE_URL to the public frontend HTTPS origin for recovery and Stripe redirects.
+
+Configure the same random MOVIEDETECT_PROXY_TOKEN on the frontend and backend. Health and the Stripe webhook remain reachable without that secret. The webhook validates its own signature. For restricted streaming regions, configure an ingress that overwrites the country header and set MOVIEDETECT_REGION_HEADER=x-moviedetect-region. Paid streams also require provider-side access controls such as short-lived authorized URLs.
+
+## Production providers
+
+| Capability | Configuration or dependency | State |
+| --- | --- | --- |
+| AI ranking and uploaded dialogue transcription | OpenAI API key OPENAI_API_KEY | Implemented for the bundled catalog. |
+| Regional viewing listings | TMDB API Read Access Token MOVIEDETECT_TMDB_TOKEN | Implemented for mapped titles via TMDB/JustWatch. Full catalog ingestion is separate work. |
+| Recovery and support email | RESEND_API_KEY, verified MOVIEDETECT_FROM_EMAIL, optional MOVIEDETECT_SUPPORT_EMAIL | Implemented. |
+| Hosted checkout and installments | STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, merchant approvals and approved prices | Implemented. Register /api/billing/webhook for checkout completion and asynchronous payment success. Future installments are paid individually. |
+| Movie and live playback | MOVIEDETECT_STREAMS_FILE, licensed HLS/MP4 feeds or official viewing links, territory and replay rights | Manifest and access checks implemented. Licensed sources and protected stream delivery require provider access. |
+| Soundtrack recognition | ACRCloud or comparable recognition provider and database | Adapter still needed. Current audio mode transcribes spoken dialogue. |
+| Broad screenshot, clip and cast identification | Vision/video recognition, licensed reference media and inference infrastructure | The included local index covers known posters and sample frames. Broad recognition and face matching still need development. |
+| Event notification delivery | Push or email provider and scheduler | Library can save reminders. Delivery is not implemented. |
+
+See streams.example.json for the stream manifest shape. Multicurrency display, payment method availability, and licensing eligibility cover separate market decisions.
+
+## Launch checks
+
+- Confirm /api/health and the frontend /healthz endpoint are healthy.
+- Verify login, viewing progress, and a restart using persistent storage.
+- Complete Stripe test checkout and validate signed payment webhooks before switching to live credentials.
+- Verify approved providers, playback rights, actual streams, and checkout in each enabled market.
+- Verify recovery email through the configured sender and catalog availability through TMDB.
+- Confirm commercial rights to artwork, asset delivery, and all launch content.

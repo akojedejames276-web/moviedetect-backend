@@ -1,0 +1,58 @@
+import { readFileSync } from 'node:fs';
+
+const categories=new Set(['Football','Concerts','Awards']);
+const plans=new Set(['movies','live','all']);
+const regionHeader=process.env.MOVIEDETECT_REGION_HEADER?.toLowerCase();
+function territories(value){
+  return Array.isArray(value)?value.filter(country=>typeof country==='string'&&/^[A-Z]{2}$/.test(country)):null;
+}
+export function canViewTerritory(item,headers){
+  if(item.countries===null)return true;
+  const country=regionHeader&&headers[regionHeader];
+  return typeof country==='string'&&item.countries.includes(country.toUpperCase());
+}
+const allowedYoutube=/^[A-Za-z0-9_-]{11}$/;
+function safeUrl(value) {
+  try { const url=new URL(value); return url.protocol==='https:' && !url.username && !url.password ? url.href:null; }
+  catch { return null; }
+}
+function source(value) {
+  if(value?.type==='youtube' && allowedYoutube.test(value.id)) return {type:'youtube',id:value.id};
+  const url=safeUrl(value?.url);
+  if(url && ['mp4','hls','provider'].includes(value.type)) return {type:value.type,url};
+  return null;
+}
+function loadLibrary() {
+  if(!process.env.MOVIEDETECT_STREAMS_FILE) return {events:[],titles:[]};
+  const config=JSON.parse(readFileSync(process.env.MOVIEDETECT_STREAMS_FILE,'utf8'));
+  return {
+    events:(config.events||[]).flatMap(item=>{
+      if(!/^[a-z0-9-]{1,80}$/.test(item.id) || !categories.has(item.type) || typeof item.title!=='string' || !Number.isFinite(Date.parse(item.start)) || Date.parse(item.end)<=Date.parse(item.start) || !Number.isFinite(Date.parse(item.end))) return [];
+      return [{id:item.id,type:item.type,title:item.title.slice(0,180),note:String(item.note||'').slice(0,400),
+        start:new Date(item.start).toISOString(),end:new Date(item.end).toISOString(),
+        stream:source(item.stream),replay:source(item.replay),access:parseAccess(item.access,'live'),countries:territories(item.countries)}];
+    }),
+    titles:(config.titles||[]).flatMap(item=>{
+      const stream=source(item.stream);
+      return stream && /^[a-z0-9-]{1,80}$/.test(item.id)?[{id:item.id,stream,access:parseAccess(item.access,'movies'),countries:territories(item.countries)}]:[];
+    })
+  };
+}
+function parseAccess(value,fallback) {return value==='free'||plans.has(value)?value:fallback;}
+const library=loadLibrary();
+const isoNow=()=>new Date().toISOString();
+export function listEvents(now=isoNow()) {
+  return library.events.map(({stream,replay,...event})=>({
+    ...event,status:now<event.start?'Upcoming':now<event.end?'Live Now':'Replays',
+    playable:now>=event.start && Boolean(now<event.end?stream:replay)
+  })).filter(event=>event.status!=='Replays'||event.playable);
+}
+export function hasLicensedTitles(){return library.titles.length>0;}
+export function availableTitleIds(){return library.titles.map(item=>item.id);}
+export function resolvePlayback(kind,id,now=isoNow()){
+  if(kind==='title') return library.titles.find(item=>item.id===id) || null;
+  const event=library.events.find(item=>item.id===id);
+  if(!event || now<event.start) return null;
+  const stream=now<event.end?event.stream:event.replay;
+  return stream?{id,stream,access:event.access,countries:event.countries}:null;
+}

@@ -1,0 +1,342 @@
+[
+  {
+    "id": "severance",
+    "title": "Severance",
+    "year": 2022,
+    "premiere": "2022-02-18",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Sci-fi",
+      "Mystery"
+    ],
+    "description": "Mark Scout leads a team at Lumon Industries, whose employees have undergone a severance procedure, which surgically divides their memories between their work and personal lives. This daring experiment in \"work-life balance\" is called into question as Mark finds himself at the center of an unraveling mystery that will force him to confront the true nature of his work… and of himself.",
+    "cast": "",
+    "clues": "Drama Sci-fi Mystery",
+    "type": "tv",
+    "rating": 7.7,
+    "sourceUrl": "https://www.tvmaze.com/shows/44933/severance",
+    "status": "Running"
+  },
+  {
+    "id": "andor",
+    "title": "Andor",
+    "year": 2022,
+    "premiere": "2022-09-21",
+    "genre": "Sci-fi",
+    "genres": [
+      "Sci-fi",
+      "Thriller",
+      "Espionage"
+    ],
+    "description": "Andor explores a new perspective from the Star Wars galaxy, focusing on Cassian Andor's journey to discover the difference he can make. The series brings forward the tale of the burgeoning rebellion against the Empire and how people and planets became involved. It's an era filled with danger, deception and intrigue where Cassian will embark on the path that is destined to turn him into a rebel hero.",
+    "cast": "",
+    "clues": "Sci-fi Thriller Espionage",
+    "type": "tv",
+    "rating": 7.9,
+    "sourceUrl": "https://www.tvmaze.com/shows/52341/andor",
+    "status": "Ended"
+  },
+  {
+    "id": "silo",
+    "title": "Silo",
+    "year": 2023,
+    "premiere": "2023-05-05",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Sci-fi",
+      "Mystery"
+    ],
+    "description": "Silo depicts a ruined and toxic future, when thousands of people live in a giant silo deep underground. After its sheriff breaks a cardinal rule and residents die mysteriously, engineer Juliette starts to uncover shocking secrets and the truth about the silo.",
+    "cast": "",
+    "clues": "Drama Sci-fi Mystery",
+    "type": "tv",
+    "rating": 8,
+    "sourceUrl": "https://www.tvmaze.com/shows/38052/silo",
+    "status": "Running",
+    "nextEpisode": "2027-07-09"
+  },
+  {
+    "id": "penguin",
+    "title": "The Penguin",
+    "year": 2024,
+    "premiere": "2024-09-19",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Crime"
+    ],
+    "description": "Starring Colin Farrell as Oz Cobb (aka The Penguin), the DC Studios series continues filmmaker Matt Reeves' The Batman epic crime saga that began with Warner Bros. Pictures' global blockbuster The Batman . Developed by showrunner Lauren LeFranc, the series centers on the character played by Farrell in the film.",
+    "cast": "",
+    "clues": "Drama Crime",
+    "type": "tv",
+    "rating": 8.1,
+    "sourceUrl": "https://www.tvmaze.com/shows/60920/the-penguin",
+    "status": "Ended"
+  },
+  {
+    "id": "fallout",
+    "title": "Fallout",
+    "year": 2024,
+    "premiere": "2024-04-10",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Action",
+      "Sci-fi"
+    ],
+    "description": "Based on one of the greatest video game series of all time, Fallout is the story of haves and have nots in a world in which there's almost nothing left to have. 200 years after the apocalypse, a peaceful denizen from a cozy fallout shelter is forced to return to the surface and is shocked to discover the wasteland waiting for her.",
+    "cast": "",
+    "clues": "Drama Action Sci-fi",
+    "type": "tv",
+    "rating": 7.9,
+    "sourceUrl": "https://www.tvmaze.com/shows/49041/fallout",
+    "status": "Running"
+  },
+  {
+    "id": "shogun",
+    "title": "Shōgun",
+    "year": 2024,
+    "premiere": "2024-02-27",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Adventure",
+      "History"
+    ],
+    "description": "Shōgun is set in Japan in the year 1600 at the dawn of a century-defining civil war. Lord Yoshii Toranaga is fighting for his life as his enemies on the Council of Regents unite against him, when a mysterious European ship is found marooned in a nearby fishing village.",
+    "cast": "",
+    "clues": "Drama Adventure History",
+    "type": "tv",
+    "rating": 8.5,
+    "sourceUrl": "https://www.tvmaze.com/shows/37336/shogun",
+    "status": "Running"
+  },
+  {
+    "id": "arcane",
+    "title": "Arcane: League of Legends",
+    "year": 2021,
+    "premiere": "2021-11-06",
+    "genre": "Action",
+    "genres": [
+      "Action",
+      "Adventure",
+      "Fantasy"
+    ],
+    "description": "Set in utopian Piltover and the oppressed underground of Zaun, the story follows the origins of two iconic League champions — and the power that will tear them apart.",
+    "cast": "",
+    "clues": "Action Adventure Fantasy",
+    "type": "tv",
+    "rating": 8.5,
+    "sourceUrl": "https://www.tvmaze.com/shows/55138/arcane-league-of-legends",
+    "status": "Ended"
+  },
+  {
+    "id": "pitt",
+    "title": "The Pitt",
+    "year": 2025,
+    "premiere": "2025-01-09",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Medical"
+    ],
+    "description": "The Pitt is a realistic examination of the challenges facing healthcare workers in today's America as seen through the lens of the frontline heroes working in a modern-day hospital in Pittsburgh, Pennsylvania. Each episode follows an hour of Dr. Robby's 15-hour shift as the chief attendant in Pittsburgh Trauma Medical Hospital's emergency room.",
+    "cast": "",
+    "clues": "Drama Medical",
+    "type": "tv",
+    "rating": 8.4,
+    "sourceUrl": "https://www.tvmaze.com/shows/75632/the-pitt",
+    "status": "Running",
+    "nextEpisode": "2027-01-07"
+  },
+  {
+    "id": "paradise",
+    "title": "Paradise",
+    "year": 2025,
+    "premiere": "2025-01-26",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Thriller"
+    ],
+    "description": "Paradise is set in a serene community inhabited by some of the world's most prominent individuals. But this tranquillity explodes when a shocking murder occurs and a high-stakes investigation unfolds.",
+    "cast": "",
+    "clues": "Drama Thriller",
+    "type": "tv",
+    "rating": 7.3,
+    "sourceUrl": "https://www.tvmaze.com/shows/75030/paradise",
+    "status": "Running"
+  },
+  {
+    "id": "alien-earth",
+    "title": "Alien: Earth",
+    "year": 2025,
+    "premiere": "2025-08-12",
+    "genre": "Horror",
+    "genres": [
+      "Horror",
+      "Sci-fi",
+      "Thriller"
+    ],
+    "description": "When the mysterious deep space research vessel USCSS Maginot crash-lands on Earth, Wendy and a ragtag group of tactical soldiers make a fateful discovery that puts them face-to-face with the planet's greatest threat.",
+    "cast": "",
+    "clues": "Horror Sci-fi Thriller",
+    "type": "tv",
+    "rating": 7.3,
+    "sourceUrl": "https://www.tvmaze.com/shows/52336/alien-earth",
+    "status": "Running"
+  },
+  {
+    "id": "it-welcome",
+    "title": "IT: Welcome to Derry",
+    "year": 2025,
+    "premiere": "2025-10-26",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Horror"
+    ],
+    "description": "Taking place in the ‘60s, the show explores the origins of the curse that would haunt the small Maine town for the next 27 years — as well as the origin story of Pennywise the Clown.",
+    "cast": "",
+    "clues": "Drama Horror",
+    "type": "tv",
+    "rating": 7.9,
+    "sourceUrl": "https://www.tvmaze.com/shows/61324/it-welcome-to-derry",
+    "status": "Running"
+  },
+  {
+    "id": "knight-seven",
+    "title": "A Knight of the Seven Kingdoms",
+    "year": 2026,
+    "premiere": "2026-01-18",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Action",
+      "Fantasy"
+    ],
+    "description": "A century before the events of Game of Thrones , two unlikely heroes wandered Westeros: a young, naive but courageous knight, Ser Duncan the Tall, and his diminutive squire, Egg. Set in an age when the Targaryen line still holds the Iron Throne and the last dragon has not yet passed from living memory, great destinies, powerful foes, and dangerous exploits await these improbable and incomparable friends.",
+    "cast": "",
+    "clues": "Drama Action Fantasy",
+    "type": "tv",
+    "rating": 8.2,
+    "sourceUrl": "https://www.tvmaze.com/shows/53063/a-knight-of-the-seven-kingdoms",
+    "status": "Running"
+  },
+  {
+    "id": "one-piece",
+    "title": "One Piece",
+    "year": 2023,
+    "premiere": "2023-08-31",
+    "genre": "Action",
+    "genres": [
+      "Action",
+      "Adventure",
+      "Fantasy"
+    ],
+    "description": "With his straw hat and ragtag crew, young pirate Monkey D. Luffy goes on an epic voyage for treasure in this live-action adaptation of the popular manga.",
+    "cast": "",
+    "clues": "Action Adventure Fantasy",
+    "type": "tv",
+    "rating": 7.7,
+    "sourceUrl": "https://www.tvmaze.com/shows/46065/one-piece",
+    "status": "Running"
+  },
+  {
+    "id": "dark",
+    "title": "Dark",
+    "year": 2017,
+    "premiere": "2017-12-01",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Sci-fi",
+      "Supernatural"
+    ],
+    "description": "A family saga with a supernatural twist, Dark is set in a German town in present day where the disappearance of two young children exposes the double lives and fractured relationships among four families.",
+    "cast": "",
+    "clues": "Drama Sci-fi Supernatural",
+    "type": "tv",
+    "rating": 8.2,
+    "sourceUrl": "https://www.tvmaze.com/shows/17861/dark",
+    "status": "Ended"
+  },
+  {
+    "id": "daredevil",
+    "title": "Daredevil: Born Again",
+    "year": 2025,
+    "premiere": "2025-03-04",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Action",
+      "Sci-fi"
+    ],
+    "description": "Matt Murdock finds himself on a collision course with Wilson Fisk when their past identities begin to emerge.",
+    "cast": "",
+    "clues": "Drama Action Sci-fi",
+    "type": "tv",
+    "rating": 7.5,
+    "sourceUrl": "https://www.tvmaze.com/shows/63234/daredevil-born-again",
+    "status": "Running"
+  },
+  {
+    "id": "invincible",
+    "title": "Invincible",
+    "year": 2021,
+    "premiere": "2021-03-26",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Action",
+      "Sci-fi"
+    ],
+    "description": "Based on the eponymous comic book, Invincible revolves around Mark Grayson, a normal teenager except for the fact that his father is the most powerful superhero on the planet. Shortly after his 17th birthday, Mark begins to develop powers of his own and enters into his father's tutelage.",
+    "cast": "",
+    "clues": "Drama Action Sci-fi",
+    "type": "tv",
+    "rating": 8,
+    "sourceUrl": "https://www.tvmaze.com/shows/37196/invincible",
+    "status": "Running",
+    "nextEpisode": "2027-02-17"
+  },
+  {
+    "id": "stranger-things",
+    "title": "Stranger Things",
+    "year": 2016,
+    "premiere": "2016-07-15",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Horror",
+      "Sci-fi"
+    ],
+    "description": "When a young boy vanishes, a small town uncovers a mystery involving secret experiments, terrifying supernatural forces and one strange little girl.",
+    "cast": "",
+    "clues": "Drama Horror Sci-fi",
+    "type": "tv",
+    "rating": 8.4,
+    "sourceUrl": "https://www.tvmaze.com/shows/2993/stranger-things",
+    "status": "Ended"
+  },
+  {
+    "id": "dune-prophecy",
+    "title": "Dune: Prophecy",
+    "year": 2024,
+    "premiere": "2024-11-17",
+    "genre": "Drama",
+    "genres": [
+      "Drama",
+      "Sci-fi"
+    ],
+    "description": "From the expansive universe of Dune , 10,000 years before the ascension of Paul Atreides, Dune: Prophecy follows two Harkonnen sisters as they combat forces that threaten the future of humankind and establish the fabled sect that will become known as the Bene Gesserit.",
+    "cast": "",
+    "clues": "Drama Sci-fi",
+    "type": "tv",
+    "rating": 7.1,
+    "sourceUrl": "https://www.tvmaze.com/shows/42846/dune-prophecy",
+    "status": "Running"
+  }
+]
