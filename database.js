@@ -102,3 +102,13 @@ export const db={
     finally{client.release();}
   }
 };
+
+if(pool){
+  try{
+    await db.prepare('SELECT id FROM users LIMIT 0').all();
+  }catch(error){
+    console.error('PostgreSQL startup check failed:',error.code || error.name,error.message?.includes('Tenant or user not found')?'Pooler tenant or user not found':'');
+    await pool.end();
+    throw new Error('MovieDetect could not connect to PostgreSQL');
+  }
+}
