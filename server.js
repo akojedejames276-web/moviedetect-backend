@@ -42,6 +42,19 @@ function limited(req,key,maximum){
   limits.set(identifier,entry);
   return entry.count>maximum;
 }
+const supportChannels=Object.fromEntries(Object.entries({
+  WhatsApp:process.env.MOVIEDETECT_SUPPORT_WHATSAPP,
+  Instagram:process.env.MOVIEDETECT_SUPPORT_INSTAGRAM,
+  Facebook:process.env.MOVIEDETECT_SUPPORT_FACEBOOK,
+  X:process.env.MOVIEDETECT_SUPPORT_X
+}).flatMap(([name,value])=>{
+  try{
+    const url=new URL(value);
+    const expected={WhatsApp:['wa.me','api.whatsapp.com'],Instagram:['instagram.com','www.instagram.com'],
+      Facebook:['facebook.com','www.facebook.com'],X:['x.com','www.x.com']}[name];
+    return url.protocol==='https:'&&!url.username&&!url.password&&expected.includes(url.hostname)?[[name,url.href]]:[];
+  }catch{return [];}
+}));
 const audioFormats={'audio/webm':'webm','video/webm':'webm','audio/mp4':'m4a','audio/mpeg':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/ogg':'ogg','audio/flac':'flac'};
 async function rank(clue,language){
   if(aiReady){
@@ -67,6 +80,8 @@ createServer(async (req,res) => {
       try {return json(res,200,await watchOptions(title,country));}
       catch{return json(res,502,{error:'Watch providers are temporarily unavailable.'});}
     }
+    if(['/api/viewer/recommendations','/api/billing/payment-method'].includes(path)&&limited(req,path,30))
+      return json(res,429,{error:'Try again in a minute.'});
     if(path==='/api/viewer'||path.startsWith('/api/viewer/'))return await viewerApi(req,res,path,readBody,json);
     if(path.startsWith('/api/billing/'))return await billingApi(req,res,path,readBody,readRaw,json);
     if(req.method==='GET' && path==='/api/playback'){
@@ -96,7 +111,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportChannels,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {

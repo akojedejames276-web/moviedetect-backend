@@ -51,3 +51,12 @@ Existing Supabase deployments also need `migrations/profile-and-payment-history.
 It adds private profile, email-verification, and payment-date tables for the
 backend role. Set the Resend sender and API key to enable verification email.
 Live Stripe receipts are available after the backend records a confirmed payment.
+
+Apply `migrations/membership-pause-and-stripe-customer.sql` on Supabase before
+deploying the pause and hosted card setup endpoints. Stripe Checkout setup mode
+collects card details without an immediate payment. Monthly passes retain their
+original 30-day window while paused.
+
+Optional support links are configured through `MOVIEDETECT_SUPPORT_WHATSAPP`,
+`MOVIEDETECT_SUPPORT_INSTAGRAM`, `MOVIEDETECT_SUPPORT_FACEBOOK`, and
+`MOVIEDETECT_SUPPORT_X`. Use the business's official HTTPS links.

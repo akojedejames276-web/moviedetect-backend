@@ -1,6 +1,7 @@
 import { getUser } from './accounts.js';
 import { db } from './database.js';
 import { prices, titles } from './catalog.js';
+import { aiRank,aiReady } from './integrations.js';
 import { listEvents } from './playback.js';
 
 const preferences=db.prepare('SELECT language,country,currency FROM viewer_preferences WHERE user_id=?');
@@ -26,6 +27,27 @@ export async function viewerApi(req,res,path,readBody,json){
       progress:await progress.all(user.id),
       reminders:(await reminders.all(user.id)).map(event=>event.id)
     });
+  }
+  if(path==='/api/viewer/recommendations'&&req.method==='GET'){
+    const watched=(await progress.all(user.id)).filter(item=>item.completed||item.position>=30).slice(0,12);
+    const seen=new Set(watched.map(item=>item.titleId));
+    const history=titles.filter(title=>seen.has(title.id));
+    if(!history.length)return json(res,200,{results:[],engine:'catalog'});
+    const genreWeights=new Map();
+    for(const title of history){
+      for(const genre of title.genres||[title.genre])genreWeights.set(genre,(genreWeights.get(genre)||0)+1);
+    }
+    const score=title=>(title.genres||[title.genre]).reduce((total,genre)=>total+(genreWeights.get(genre)||0),0);
+    const candidates=titles.filter(title=>!seen.has(title.id)&&score(title)>0)
+      .sort((a,b)=>score(b)-score(a)||(b.rating||0)-(a.rating||0)).slice(0,18);
+    if(aiReady&&candidates.length){
+      try{
+        const clue='Find similar titles based on these viewing preferences: '+history.map(title=>title.title).join(', ');
+        const result=await aiRank(clue,candidates);
+        if(result.results.length)return json(res,200,{results:result.results.map(title=>title.id).slice(0,8),engine:result.engine});
+      }catch{}
+    }
+    return json(res,200,{results:candidates.slice(0,8).map(title=>title.id),engine:'catalog'});
   }
   if(req.method!=='POST')return json(res,404,{error:'Not found'});
   const data=await readBody(req);

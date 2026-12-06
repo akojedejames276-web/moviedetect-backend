@@ -33,3 +33,26 @@ const details = {
 for (const title of titles) Object.assign(title,details[title.id]);
 
 titles.push(...extraMovies,...extraShows);
+
+
+titles.push(
+  {id:'lionheart',title:'Lionheart',year:2018,genre:'Drama',cast:'Genevieve Nnaji, Nkem Owoh',description:'A woman steps in to help keep her family’s transport company afloat.',clues:'nigerian family transport company',poster:'catalog-placeholder',productionCountries:['NG']},
+  {id:'king-of-boys',title:'King of Boys',year:2018,genre:'Crime',cast:'Sola Sobowale, Adesua Etomi',description:'A businesswoman with political ambitions faces a dangerous struggle for power.',clues:'nigerian political crime businesswoman',poster:'catalog-placeholder',productionCountries:['NG']},
+  {id:'dangal',title:'Dangal',year:2016,genre:'Drama',cast:'Aamir Khan, Fatima Sana Shaikh',description:'A former wrestler coaches his daughters to compete at the highest level.',clues:'indian bollywood wrestling sisters',poster:'catalog-placeholder',productionCountries:['IN']},
+  {id:'three-idiots',title:'3 Idiots',year:2009,genre:'Comedy',cast:'Aamir Khan, R. Madhavan',description:'Two friends retrace their engineering college days while searching for a missing classmate.',clues:'bollywood engineering college friends rancho',poster:'catalog-placeholder',productionCountries:['IN']}
+);
+
+const productionMarkets={
+  bunny:['NL'], parasite:['KR'], 'mad-max':['AU','US'], furiosa:['AU','US'],
+  flow:['LV','FR','BE'], 'grand-budapest':['US','DE'], 'past-lives':['US','KR'],
+  'poor-things':['US','GB','IE'], oppenheimer:['US','GB'], interstellar:['US','GB'],
+  dune:['US','CA'], 'dune-two':['US','CA'], barbie:['US','GB'], matrix:['US','AU'],
+  'blade':['US','GB','CA'], dark:['DE'], arcane:['US','FR'], shogun:['US'],
+};
+for(const title of titles)title.productionCountries=title.productionCountries||productionMarkets[title.id]||['US'];
+const severance=titles.find(title=>title.id==='severance');
+severance.trailer='xEQP4VVuyrY';
+severance.officialProvider={name:'Apple TV',url:'https://www.apple.com/tv-pr/originals/severance/'};
+const bunny=titles.find(title=>title.id==='bunny');
+bunny.runtime=10;
+bunny.attribution='Big Buck Bunny © 2008 Blender Foundation, licensed under CC BY 3.0.';

@@ -40,6 +40,9 @@ function loadLibrary() {
 }
 function parseAccess(value,fallback) {return value==='free'||plans.has(value)?value:fallback;}
 const library=loadLibrary();
+if(!library.titles.some(item=>item.id==='bunny')){
+  library.titles.push({id:'bunny',stream:{type:'youtube',id:'YE7VzlLtp-4'},access:'free',countries:null});
+}
 const isoNow=()=>new Date().toISOString();
 export function listEvents(now=isoNow()) {
   return library.events.map(({stream,replay,...event})=>({
