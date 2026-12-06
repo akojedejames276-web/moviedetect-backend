@@ -105,7 +105,9 @@ createServer(async (req,res) => {
       const country=url.searchParams.get('country')||'';
       if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
       if(limited(req,path,65))return json(res,429,{error:'Try again in a minute.'});
-      const local=titles.filter(title=>title.type!=='tv').flatMap(title=>{
+      const page=Number(url.searchParams.get('page')||1);
+      if(!Number.isSafeInteger(page)||page<1)return json(res,400,{error:'Choose a valid results page.'});
+      const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
         const stream=resolvePlayback('title',title.id);
         if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
           return [{id:title.id,title:title.title,year:title.year,kind:'in-app'}];
@@ -114,8 +116,9 @@ createServer(async (req,res) => {
         return provider?.market===country?[{id:title.id,title:title.title,year:title.year,kind:'external',
           provider:provider.name,url:provider.url,method:'Free'}]:[];
       });
-      const external=(await regionalFreeMovies(country)).filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
-      return json(res,200,{country,movies:[...local,...external.map(item=>({...item,kind:'external'}))]});
+      const {items,nextPage}=await regionalFreeMovies(country,page);
+      const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
+      return json(res,200,{country,movies:[...local,...external.map(item=>({...item,kind:'external'}))],nextPage});
     }
     if(req.method==='GET' && path==='/api/watch-options'){
       const country=url.searchParams.get('country')||'';

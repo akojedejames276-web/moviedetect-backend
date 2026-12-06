@@ -120,6 +120,7 @@ export async function watchOptions(title,country){
 
 const freeMovieCache=new Map();
 let freeMovieRetryAt=0;
+const noFreeMovies={items:[],nextPage:null};
 async function moviePoster(tmdbId){
   if(!tmdbToken)return null;
   try{
@@ -132,18 +133,19 @@ async function moviePoster(tmdbId){
   }catch{return null;}
 }
 
-export function regionalFreeMovies(country){
-  const cached=freeMovieCache.get(country);
+export function regionalFreeMovies(country,page){
+  const key=country+':'+page;
+  const cached=freeMovieCache.get(key);
   if(cached?.until>Date.now())return cached.promise;
-  if(!watchmodeKey||Date.now()<freeMovieRetryAt)return Promise.resolve([]);
+  if(!watchmodeKey||Date.now()<freeMovieRetryAt)return Promise.resolve(noFreeMovies);
   const promise=(async()=>{
     const url=new URL('https://api.watchmode.com/v1/list-titles/');
-    url.search=new URLSearchParams({regions:country,types:'movie',source_types:'free',limit:'8'});
+    url.search=new URLSearchParams({regions:country,types:'movie',source_types:'free',limit:'8',page:String(page)});
     const response=await fetch(url,{headers:{'X-API-Key':watchmodeKey,Accept:'application/json'},signal:AbortSignal.timeout(4500)});
-    if([400,403,404,422].includes(response.status))return [];
+    if([400,403,404,422].includes(response.status))return noFreeMovies;
     if(!response.ok)throw new Error('Watchmode free catalog unavailable');
-    const {titles}=await response.json();
-    if(!Array.isArray(titles))return [];
+    const {titles,total_pages:totalPages}=await response.json();
+    if(!Array.isArray(titles))return noFreeMovies;
     const items=await Promise.allSettled(titles.slice(0,8).filter(item=>Number.isInteger(item.tmdb_id)&&
       item.tmdb_type==='movie'&&typeof item.title==='string'&&Number.isInteger(item.year)).map(async item=>{
       const sources=await watchmodeSources('movie',item.tmdb_id,country);
@@ -152,13 +154,14 @@ export function regionalFreeMovies(country){
       return {title:item.title,year:item.year,poster:await moviePoster(item.tmdb_id),
         provider:offer.name,url:offer.url,method:offer.method};
     }));
-    return items.flatMap(item=>item.status==='fulfilled'&&item.value?[item.value]:[]);
+    return {items:items.flatMap(item=>item.status==='fulfilled'&&item.value?[item.value]:[]),
+      nextPage:Number.isSafeInteger(totalPages)&&page<totalPages?page+1:null};
   })().catch(()=>{
-    freeMovieCache.delete(country);
+    freeMovieCache.delete(key);
     freeMovieRetryAt=Date.now()+60000;
-    return [];
+    return noFreeMovies;
   });
   if(freeMovieCache.size>=80)freeMovieCache.delete(freeMovieCache.keys().next().value);
-  freeMovieCache.set(country,{until:Date.now()+86400000,promise});
+  freeMovieCache.set(key,{until:Date.now()+86400000,promise});
   return promise;
 }
