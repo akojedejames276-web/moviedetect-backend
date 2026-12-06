@@ -1,11 +1,17 @@
-import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import Stripe from 'stripe';
 import { getUser } from './accounts.js';
 import { db } from './database.js';
 import { plans, prices } from './catalog.js';
 import { baseUrl, stripeReady, stripeTestMode } from './integrations.js';
 
+const stripe=stripeReady?new Stripe(process.env.STRIPE_SECRET_KEY,{timeout:12000,maxNetworkRetries:1}):null;
+const checkoutIdentifier='hosted_web_0001';
 const planKeys=['free','movies','live','all'];
-const memberWithPause='SELECT m.*,p.paused_at FROM memberships m LEFT JOIN membership_pauses p ON p.membership_id=m.id';
+const memberWithPause=`SELECT m.*,p.paused_at,
+ EXISTS(SELECT 1 FROM membership_payments mp WHERE mp.membership_id=m.id AND mp.provider_id LIKE 'sandbox:%') AS simulated,
+ EXISTS(SELECT 1 FROM checkout_sessions cs WHERE cs.membership_id=m.id) AS hosted
+ FROM memberships m LEFT JOIN membership_pauses p ON p.membership_id=m.id`;
 const memberById=db.prepare(memberWithPause+' WHERE m.id=?');
 const memberByUser=db.prepare(memberWithPause+' WHERE m.user_id=? ORDER BY m.started DESC');
 const sessionByStep=db.prepare('SELECT session_id FROM checkout_sessions WHERE membership_id=? AND step=?');
@@ -74,15 +80,6 @@ export async function accessGranted(user,required){
   }));
 }
 const pending = new Map();
-async function stripe(path,params,key) {
-  const response=await fetch('https://api.stripe.com/v1/'+path,{
-    method:params?'POST':'GET',
-    headers:{Authorization:'Bearer '+process.env.STRIPE_SECRET_KEY,...(params?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},
-    body:params?new URLSearchParams(params):undefined,signal:AbortSignal.timeout(12000)
-  });
-  if(!response.ok) throw new Error('Payment provider unavailable');
-  return response.json();
-}
 async function stripeSession(order,user){
   const step=order.paid;
   const key=order.id+':'+step;
@@ -90,18 +87,21 @@ async function stripeSession(order,user){
   const fn=(async()=>{
     const previous=(await sessionByStep.get(order.id,step))?.session_id;
     if(previous){
-      const session=await stripe('checkout/sessions/'+encodeURIComponent(previous));
+      const session=await stripe.checkout.sessions.retrieve(previous,{expand:['payment_intent']});
       if(session.status==='open' && session.url) return session.url;
-      if(session.status==='complete') return null;
+      if(session.status==='complete'&&!['requires_payment_method','canceled'].includes(session.payment_intent?.status))return null;
     }
     const customer=await db.prepare('SELECT stripe_customer_id FROM billing_customers WHERE user_id=? AND sandbox=?').get(user.id,order.sandbox);
-    const session=await stripe('checkout/sessions',{
-      mode:'payment',...(customer?{customer:customer.stripe_customer_id}:{customer_email:user.email}),success_url:baseUrl+'/profile?payment=return',cancel_url:baseUrl+'/profile?payment=cancel',
-      'metadata[membership]':order.id,'metadata[step]':String(step),
-      'line_items[0][quantity]':'1','line_items[0][price_data][currency]':order.currency.toLowerCase(),
-      'line_items[0][price_data][unit_amount]':String(stepAmount(order,step)),
-      'line_items[0][price_data][product_data][name]':'MovieDetect '+membershipName(order.plan,order.term)+(order.split?' · installment '+(step+1):' · '+order.term+' month access')
-    },key+':'+(previous||'initial'));
+    const session=await stripe.checkout.sessions.create({
+      mode:'payment',ui_mode:'hosted_page',integration_identifier:checkoutIdentifier,
+      ...(customer?{customer:customer.stripe_customer_id}:{customer_email:user.email}),
+      success_url:baseUrl+'/profile?payment=return',cancel_url:baseUrl+'/profile?payment=cancel',
+      metadata:{membership:order.id,step:String(step)},
+      line_items:[{quantity:1,price_data:{
+        currency:order.currency.toLowerCase(),unit_amount:stepAmount(order,step),
+        product_data:{name:'MovieDetect '+membershipName(order.plan,order.term)+(order.split?' · installment '+(step+1):' · '+order.term+' month access')}
+      }}]
+    },{idempotencyKey:key+':'+(previous||'initial')});
     await saveSession.run(order.id,step,session.id);
     return session.url;
   })();
@@ -114,34 +114,31 @@ async function settle(order,step,providerId){
     if(fresh?.paid===step){
       const inserted=await tx.prepare('INSERT INTO membership_payments VALUES (?,?,?) ON CONFLICT DO NOTHING RETURNING step').get(order.id,step,providerId);
       if(inserted){
-        await tx.prepare('UPDATE memberships SET paid=paid+1 WHERE id=? AND paid=?').run(order.id,step);
-        await tx.prepare('INSERT INTO payment_record_dates VALUES (?,?,?)').run(order.id,step,new Date().toISOString());
+        const paidAt=new Date().toISOString();
+        await tx.prepare('UPDATE memberships SET paid=paid+1,started=? WHERE id=? AND paid=?').run(step===0?paidAt:fresh.started,order.id,step);
+        await tx.prepare('INSERT INTO payment_record_dates VALUES (?,?,?)').run(order.id,step,paidAt);
       }
     }
     return describe(await tx.prepare(memberWithPause+' WHERE m.id=?').get(order.id));
   });
 }
-function verifiedWebhook(raw,signature){
-  const pairs=String(signature||'').split(',').map(item=>item.split('='));
-  const timestamp=pairs.find(([key])=>key==='t')?.[1];
-  if(!/^\d+$/.test(timestamp||'') || Math.abs(Date.now()/1000-Number(timestamp))>300)return false;
-  const expected=createHmac('sha256',process.env.STRIPE_WEBHOOK_SECRET).update(timestamp+'.').update(raw).digest();
-  return pairs.filter(([key,value])=>key==='v1'&&/^[a-f0-9]{64}$/.test(value||'')).some(([,value])=>timingSafeEqual(expected,Buffer.from(value,'hex')));
-}
 export async function billingApi(req,res,path,readBody,readRaw,json){
   if(path==='/api/billing/webhook'&&req.method==='POST'){
     if(!stripeReady)return json(res,503,{error:'Payment provider is not configured.'});
     const raw=await readRaw(req,1048576);
-    if(!verifiedWebhook(raw,req.headers['stripe-signature']))return json(res,400,{error:'Invalid webhook signature.'});
-    const event=JSON.parse(raw.toString('utf8'));
+    let event;
+    try{event=stripe.webhooks.constructEvent(raw,req.headers['stripe-signature'],process.env.STRIPE_WEBHOOK_SECRET);}
+    catch{return json(res,400,{error:'Invalid webhook signature.'});}
     if(['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(event.type)){
       const session=event.data.object;
       const order=await memberById.get(String(session.metadata?.membership||''));
       const step=Number(session.metadata?.step);
       if(order && Boolean(order.sandbox)===!session.livemode && Number.isInteger(step) && step>=0 && step<(order.split?3:1) &&
          session.payment_status==='paid' && session.amount_total===stepAmount(order,step) &&
-         session.currency===order.currency.toLowerCase() && (await sessionByStep.get(order.id,step))?.session_id===session.id){
-        await settle(order,step,session.id);
+         session.currency===order.currency.toLowerCase()){
+        const checkout=await sessionByStep.get(order.id,step);
+        if(!checkout)return json(res,503,{error:'Checkout is still being recorded.'});
+        if(checkout.session_id===session.id)await settle(order,step,session.id);
       }
     }
     return json(res,200,{received:true});
@@ -159,7 +156,7 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
     const payments=records.map(record=>{
       const order=byId.get(record.membership_id);
       return {plan:membershipName(order.plan,order.term), installment:order.split?record.step+1:null,
-        receipt:!order.sandbox&&stripeReady&&!stripeTestMode&&record.provider_id.startsWith('cs_live_')?
+        receipt:stripeReady&&Boolean(order.sandbox)===stripeTestMode&&record.provider_id.startsWith(stripeTestMode?'cs_test_':'cs_live_')?
           '/api/billing/receipt?id='+encodeURIComponent(order.id)+'&step='+record.step:null,
         paidAt:record.paid_at, amount:stepAmount(order,record.step),currency:order.currency,sandbox:Boolean(order.sandbox)};
     });
@@ -177,30 +174,36 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
   }
   if(path==='/api/billing/payment-method'&&req.method==='POST'){
     if(!stripeReady)return json(res,503,{error:'Stripe payment settings are not available yet.'});
+    const {currency='USD'}=await readBody(req);
+    if(typeof currency!=='string'||!Object.hasOwn(prices,currency))return json(res,400,{error:'Choose a supported currency.'});
     try{
       const sandbox=Number(stripeTestMode);
       let customer=await db.prepare('SELECT stripe_customer_id FROM billing_customers WHERE user_id=? AND sandbox=?').get(user.id,sandbox);
       if(!customer){
-        const created=await stripe('customers',{email:user.email},'moviedetect-customer-'+user.id+'-'+sandbox);
+        const created=await stripe.customers.create({email:user.email},{idempotencyKey:'moviedetect-customer-'+user.id+'-'+sandbox});
         await db.prepare('INSERT INTO billing_customers VALUES (?,?,?) ON CONFLICT DO NOTHING').run(user.id,sandbox,created.id);
         customer=await db.prepare('SELECT stripe_customer_id FROM billing_customers WHERE user_id=? AND sandbox=?').get(user.id,sandbox);
       }
-      const session=await stripe('checkout/sessions',{
-        mode:'setup',customer:customer.stripe_customer_id,'payment_method_types[0]':'card',
+      const session=await stripe.checkout.sessions.create({
+        mode:'setup',ui_mode:'hosted_page',integration_identifier:checkoutIdentifier,
+        customer:customer.stripe_customer_id,currency:currency.toLowerCase(),
         success_url:baseUrl+'/profile?payment=method-return',cancel_url:baseUrl+'/profile?payment=cancel'
-      },randomUUID());
+      });
       return json(res,200,{url:session.url});
-    }catch{return json(res,502,{error:'Stripe payment settings are temporarily unavailable.'});}
+    }catch(error){
+      console.warn('Stripe card setup failed',error.code||error.type||error.name,error.param||'');
+      return json(res,502,{error:'Stripe payment settings are temporarily unavailable.'});
+    }
   }
   if(path==='/api/billing/receipt'&&req.method==='GET'){
-    if(!stripeReady||stripeTestMode)return json(res,503,{error:'Live receipts are unavailable.'});
+    if(!stripeReady)return json(res,503,{error:'Stripe receipts are unavailable.'});
     const params=new URL(req.url,'http://localhost').searchParams;
     const row=await db.prepare(`SELECT p.provider_id FROM membership_payments p JOIN memberships m ON m.id=p.membership_id
-      WHERE m.user_id=? AND m.sandbox=0 AND m.id=? AND p.step=?`)
-      .get(user.id,params.get('id'),['0','1','2'].indexOf(params.get('step')));
-    if(!row?.provider_id.startsWith('cs_live_'))return json(res,404,{error:'Receipt not found.'});
+      WHERE m.user_id=? AND m.sandbox=? AND m.id=? AND p.step=?`)
+      .get(user.id,Number(stripeTestMode),params.get('id'),['0','1','2'].indexOf(params.get('step')));
+    if(!row?.provider_id.startsWith(stripeTestMode?'cs_test_':'cs_live_'))return json(res,404,{error:'Receipt not found.'});
     try{
-      const session=await stripe('checkout/sessions/'+encodeURIComponent(row.provider_id)+'?expand%5B%5D=payment_intent.latest_charge');
+      const session=await stripe.checkout.sessions.retrieve(row.provider_id,{expand:['payment_intent.latest_charge']});
       const url=new URL(session.payment_intent?.latest_charge?.receipt_url);
       if(url.protocol!=='https:'||url.hostname!=='pay.stripe.com')throw new Error('Unexpected receipt URL');
       return json(res,200,{url:url.href});
@@ -215,22 +218,34 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
   }else{
     if(!validPlan(plan,currency,split,term))return json(res,400,{error:'Select a valid plan and currency.'});
     const sandbox=Number(!stripeReady||stripeTestMode);
-    order=(await memberByUser.all(user.id)).find(item=>item.plan===plan&&item.term===term&&item.currency===currency&&item.split===Number(split)&&item.sandbox===sandbox&&(describe(item).canPay||describe(item).active||(describe(item).paused&&!describe(item).expired)));
-    if(!order){
+    order=await db.transaction(async tx=>{
+      await tx.prepare('UPDATE users SET id=id WHERE id=?').run(user.id);
+      const orders=await tx.prepare(memberWithPause+' WHERE m.user_id=? ORDER BY m.started DESC').all(user.id);
+      const existing=orders.find(item=>{
+        const status=describe(item);
+        return item.plan===plan&&item.term===term&&item.currency===currency&&item.split===Number(split)&&item.sandbox===sandbox&&
+          !(stripeReady&&item.simulated)&&!(!stripeReady&&item.hosted)&&
+          (status.canPay||status.active||status.paused&&!status.expired);
+      });
+      if(existing)return existing;
       const key=randomUUID();
-      await db.prepare('INSERT INTO memberships (id,user_id,plan,currency,amount,split,started,sandbox,term) VALUES (?,?,?,?,?,?,?,?,?)')
+      await tx.prepare('INSERT INTO memberships (id,user_id,plan,currency,amount,split,started,sandbox,term) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(key,user.id,plan,currency,storedAmount(plan,currency,term),Number(split),new Date().toISOString(),sandbox,term);
-      order=await memberById.get(key);
-    }
+      return tx.prepare(memberWithPause+' WHERE m.id=?').get(key);
+    });
   }
   if(order.paused_at)return json(res,409,{error:'Resume this membership before paying an installment.'});
   if(!describe(order).canPay) return json(res,409,{error:'No installment is due for this membership.'});
-  if(stripeReady && Boolean(order.sandbox)===stripeTestMode){
+  if(stripeReady && Boolean(order.sandbox)===stripeTestMode&&!order.simulated){
     try {
       const url=await stripeSession(order,user);
       return url ? json(res,200,{url}) : json(res,200,{membership:describe(order),pending:true});
-    } catch{return json(res,502,{error:'Checkout is temporarily unavailable.'});}
+    }catch(error){
+      console.warn('Stripe Checkout failed',error.code||error.type||error.name,error.param||'');
+      return json(res,502,{error:'Checkout is temporarily unavailable.'});
+    }
   }
-  if(!order.sandbox)return json(res,503,{error:'The payment provider is not configured.'});
+  if(!order.sandbox||order.hosted)return json(res,503,{error:'This payment requires its original Stripe environment.'});
+  if(stripeReady)return json(res,409,{error:'Start a new checkout to use Stripe. This is a simulated order.'});
   return json(res,200,{membership:await settle(order,order.paid,'sandbox:'+order.id+':'+order.paid)});
 }

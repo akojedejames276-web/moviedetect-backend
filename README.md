@@ -60,3 +60,18 @@ original 30-day window while paused.
 Optional support links are configured through `MOVIEDETECT_SUPPORT_WHATSAPP`,
 `MOVIEDETECT_SUPPORT_INSTAGRAM`, `MOVIEDETECT_SUPPORT_FACEBOOK`, and
 `MOVIEDETECT_SUPPORT_X`. Use the business's official HTTPS links.
+
+### Stripe sandbox
+
+Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on the backend. Register
+`/api/billing/webhook` on its public HTTPS origin for
+`checkout.session.completed` and `checkout.session.async_payment_succeeded`.
+Use the webhook signing secret from that endpoint. MovieDetect redirects to
+hosted Checkout and does not require a publishable key for this integration.
+Stripe test-mode orders do not grant real premium playback.
+
+MovieDetect's existing membership products are prepaid passes. Checkout uses
+payment mode, and each installment is initiated by the customer. Introducing
+auto-renewal would require an opt-in Stripe Billing subscription flow with
+recurring Prices, an explicit renewal policy, and separate subscription and
+invoice webhook handlers.

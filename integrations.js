@@ -3,8 +3,8 @@ export const baseUrl=appUrl && /^https?:\/\/[^/]+\/?$/.test(appUrl)?appUrl.repla
 export const aiReady=Boolean(process.env.OPENAI_API_KEY);
 export const emailReady=Boolean(process.env.RESEND_API_KEY && process.env.MOVIEDETECT_FROM_EMAIL);
 export const supportReady=Boolean(emailReady && process.env.MOVIEDETECT_SUPPORT_EMAIL);
-export const stripeReady=Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET && baseUrl);
-export const stripeTestMode=process.env.STRIPE_SECRET_KEY?.startsWith('sk_test_') ?? false;
+export const stripeReady=Boolean(/^(sk|rk)_(test|live)_/.test(process.env.STRIPE_SECRET_KEY||'') && process.env.STRIPE_WEBHOOK_SECRET?.startsWith('whsec_') && baseUrl);
+export const stripeTestMode=/^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY||'');
 export async function sendEmail(to,subject,text,replyTo) {
   const response=await fetch('https://api.resend.com/emails',{
     method:'POST',headers:{Authorization:'Bearer '+process.env.RESEND_API_KEY,'Content-Type':'application/json'},
