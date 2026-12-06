@@ -3,6 +3,7 @@ import { db } from './database.js';
 import { prices, titles } from './catalog.js';
 import { aiRank,aiReady } from './integrations.js';
 import { listEvents } from './playback.js';
+import { titleReminders,updateTitleReminder } from './releases.js';
 
 const preferences=db.prepare('SELECT language,country,currency FROM viewer_preferences WHERE user_id=?');
 const progress=db.prepare('SELECT title_id AS "titleId",position,duration,completed,CAST(updated AS DOUBLE PRECISION) AS updated FROM viewer_progress WHERE user_id=? ORDER BY updated DESC');
@@ -25,8 +26,13 @@ export async function viewerApi(req,res,path,readBody,json){
     return json(res,200,{
       preferences:(await preferences.get(user.id))||null,
       progress:await progress.all(user.id),
-      reminders:(await reminders.all(user.id)).map(event=>event.id)
+      reminders:(await reminders.all(user.id)).map(event=>event.id).filter(id=>!id.startsWith('title:')),
+      releaseReminders:await titleReminders(user.id,{headers:req.headers})
     });
+  }
+  if(path==='/api/viewer/releases'&&req.method==='GET'){
+    const checkProviders=new URL(req.url,'http://localhost').searchParams.get('check')==='1';
+    return json(res,200,{reminders:await titleReminders(user.id,{checkProviders,headers:req.headers})});
   }
   if(path==='/api/viewer/recommendations'&&req.method==='GET'){
     const watched=(await progress.all(user.id)).filter(item=>item.completed||item.position>=30).slice(0,12);
@@ -51,6 +57,12 @@ export async function viewerApi(req,res,path,readBody,json){
   }
   if(req.method!=='POST')return json(res,404,{error:'Not found'});
   const data=await readBody(req);
+  if(path==='/api/viewer/releases'){
+    const result=await updateTitleReminder(user.id,data);
+    if(result===null)return json(res,409,{error:'Remove a reminder before adding another. You can save up to 12.'});
+    if(!result)return json(res,400,{error:'Choose a valid title, reminder, and viewing market.'});
+    return json(res,200,{reminders:await titleReminders(user.id,{headers:req.headers})});
+  }
   if(path==='/api/viewer/preferences'){
     const {language,country,currency}=data;
     if(!languages.has(language)||typeof country!=='string'||!/^[A-Z]{2}$/.test(country)||typeof currency!=='string'||!Object.hasOwn(prices,currency))
@@ -74,7 +86,7 @@ export async function viewerApi(req,res,path,readBody,json){
     if(typeof saved!=='boolean'||typeof eventId!=='string'||(saved&&!known))
       return json(res,400,{error:'Choose a valid event.'});
     await (saved?saveReminder:removeReminder).run(user.id,eventId);
-    return json(res,200,{reminders:(await reminders.all(user.id)).map(event=>event.id)});
+    return json(res,200,{reminders:(await reminders.all(user.id)).map(event=>event.id).filter(id=>!id.startsWith('title:'))});
   }
   return json(res,404,{error:'Not found'});
 }

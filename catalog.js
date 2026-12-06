@@ -36,6 +36,9 @@ titles.push(...extraMovies,...extraShows);
 
 
 titles.push(
+  {id:'beyond-spider-verse',title:'Spider-Man: Beyond the Spider-Verse',year:2027,genre:'Animation',cast:'Shameik Moore, Hailee Steinfeld',
+    description:'Miles Morales returns for the final chapter of the Spider-Verse saga.',clues:'spider man miles morales spider verse',poster:'catalog-placeholder',
+    productionCountries:['US'],releaseDates:{US:'2027-06-18'},releaseSource:'https://www.sonypicturesanimation.com/index.php/projects/films/spider-man-beyond-spider-verse'},
   {id:'lionheart',title:'Lionheart',year:2018,genre:'Drama',cast:'Genevieve Nnaji, Nkem Owoh',description:'A woman steps in to help keep her family’s transport company afloat.',clues:'nigerian family transport company',poster:'catalog-placeholder',productionCountries:['NG']},
   {id:'king-of-boys',title:'King of Boys',year:2018,genre:'Crime',cast:'Sola Sobowale, Adesua Etomi',description:'A businesswoman with political ambitions faces a dangerous struggle for power.',clues:'nigerian political crime businesswoman',poster:'catalog-placeholder',productionCountries:['NG']},
   {id:'dangal',title:'Dangal',year:2016,genre:'Drama',cast:'Aamir Khan, Fatima Sana Shaikh',description:'A former wrestler coaches his daughters to compete at the highest level.',clues:'indian bollywood wrestling sisters',poster:'catalog-placeholder',productionCountries:['IN']},

@@ -18,7 +18,7 @@ export async function aiRank(clue,catalog,language='en') {
     method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},
     body:JSON.stringify({
       model:process.env.MOVIEDETECT_AI_MODEL || 'gpt-4.1-mini',store:false,max_output_tokens:650,
-      instructions:'Rank only titles from the catalog provided in the input. Match clues to evidence, leave matches empty if there is no plausible evidence, and do not claim playback availability. Answer explanations and one optional follow-up question in the requested language.',
+      instructions:'Rank only titles from the catalog provided in the input. Match clues to evidence, leave matches empty if there is no plausible evidence, and do not claim playback availability. Return at most five ranked matches with brief explanations and one optional follow-up question in the requested language.',
       input:JSON.stringify({clue,language,catalog:catalog.map(({id,title,description,clues,cast,year})=>({id,title,description,clues,cast,year}))}),
       text:{format:{type:'json_schema',name:'catalog_matches',strict:true,schema:{
         type:'object',additionalProperties:false,required:['matches','followUp'],
@@ -26,7 +26,10 @@ export async function aiRank(clue,catalog,language='en') {
       }}}
     }),signal:AbortSignal.timeout(12000)
   });
-  if(!response.ok) throw new Error('AI search unavailable');
+  if(!response.ok){
+    console.warn('OpenAI ranking request failed with HTTP status',response.status);
+    throw new Error('AI search unavailable');
+  }
   const data=await response.json();
   const content=data.output?.flatMap(item=>item.content||[]).find(item=>item.type==='output_text');
   const output=JSON.parse(content?.text || '');

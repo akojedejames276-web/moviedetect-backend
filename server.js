@@ -80,7 +80,7 @@ createServer(async (req,res) => {
       try {return json(res,200,await watchOptions(title,country));}
       catch{return json(res,502,{error:'Watch providers are temporarily unavailable.'});}
     }
-    if(['/api/viewer/recommendations','/api/billing/payment-method'].includes(path)&&limited(req,path,30))
+    if(['/api/viewer/recommendations','/api/viewer/releases','/api/billing/payment-method'].includes(path)&&limited(req,path,30))
       return json(res,429,{error:'Try again in a minute.'});
     if(path==='/api/viewer'||path.startsWith('/api/viewer/'))return await viewerApi(req,res,path,readBody,json);
     if(path.startsWith('/api/billing/'))return await billingApi(req,res,path,readBody,readRaw,json);
