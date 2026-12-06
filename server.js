@@ -30,7 +30,7 @@ async function readRaw(req,limit=8192) {
   }
   return Buffer.concat(chunks);
 }
-async function readBody(req){return JSON.parse((await readRaw(req)).toString('utf8'));}
+async function readBody(req,limit){return JSON.parse((await readRaw(req,limit)).toString('utf8'));}
 const limits=new Map();
 function limited(req,key,maximum){
   const now=Date.now();
@@ -89,7 +89,7 @@ createServer(async (req,res) => {
         return json(res,200,{text});
       } catch{return json(res,502,{error:'Unable to transcribe the recording. Try a shorter recording or text.'});}
     }
-    if(req.method==='POST' && ['/api/auth/recover','/api/auth/signin','/api/auth/signup'].includes(path) && limited(req,path,45))return json(res,429,{error:'Too many requests. Try again shortly.'});
+    if(req.method==='POST' && ['/api/auth/recover','/api/auth/signin','/api/auth/signup','/api/auth/profile','/api/auth/verification/request'].includes(path) && limited(req,path,45))return json(res,429,{error:'Too many requests. Try again shortly.'});
     if(req.method==='POST'&&path==='/api/title-feedback'&&limited(req,path,12))
       return json(res,429,{error:'Too many feedback submissions. Try again shortly.'});
     if (path.startsWith('/api/auth/') || ['/api/watchlist','/api/contact','/api/title-feedback'].includes(path)) return await accountApi(req,res,path,readBody,json,titles);

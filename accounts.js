@@ -8,11 +8,16 @@ const cookieName = 'moviedetect_session';
 const tokenFrom = req => req.headers.cookie?.split(';').map(value=>value.trim()).find(value=>value.startsWith(cookieName+'='))?.slice(cookieName.length+1);
 const lifetime = 7*86400000;
 const validEmail = value => typeof value==='string' && value.length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-const publicUser = row => row ? { id:row.id,name:row.name,email:row.email,saved:JSON.parse(row.saved) } : null;
+function validAvatar(value){
+  if(typeof value!=='string'||value.length>90000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value))return false;
+  const bytes=Buffer.from(value.slice(23),'base64');
+  return bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217;
+}
+const publicUser = row => row ? { id:row.id,name:row.name,email:row.email,saved:JSON.parse(row.saved),avatar:row.avatar||'',theme:row.theme||null,installmentReminders:Boolean(row.installment_reminders),emailVerified:Boolean(row.verified_at) } : null;
 export async function getUser(req) {
   const token = tokenFrom(req);
   if (!token) return null;
-  return (await db.prepare('SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id WHERE token=? AND expires>?').get(digest(token),Date.now())) || null;
+  return (await db.prepare('SELECT users.*,avatar,theme,installment_reminders,verified_at FROM sessions JOIN users ON users.id=sessions.user_id LEFT JOIN account_profiles ON account_profiles.user_id=users.id WHERE sessions.token=? AND expires>?').get(digest(token),Date.now())) || null;
 }
 const cookie = (value,age,req) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${req.headers['x-forwarded-proto']==='https'?' ; Secure':''}`;
 async function beginSession(req,res,id) {
@@ -30,6 +35,52 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     return user ? json(res,200,{saved:JSON.parse(user.saved)}) : json(res,401,{error:'Sign in to open your account watchlist.'});
   }
   if (req.method!=='POST') return json(res,404,{error:'Not found'});
+  if(path==='/api/auth/verification/confirm'){
+    const {token}=await readBody(req);
+    if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return json(res,400,{error:'Open a valid verification link.'});
+    const verified=await db.transaction(async tx=>{
+      const row=await tx.prepare('DELETE FROM email_verifications WHERE token=? AND expires>? RETURNING user_id').get(digest(token),Date.now());
+      if(!row)return false;
+      await tx.prepare('INSERT INTO account_profiles (user_id,verified_at) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET verified_at=excluded.verified_at').run(row.user_id,new Date().toISOString());
+      return true;
+    });
+    return verified?json(res,200,{verified:true}):json(res,400,{error:'This verification link expired or was already used.'});
+  }
+  if(path==='/api/auth/profile'||path==='/api/auth/verification/request'){
+    const user=await getUser(req);
+    if(!user)return json(res,401,{error:'Sign in to manage your profile.'});
+    if(path.endsWith('/request')){
+      if(user.verified_at)return json(res,200,{requested:false,verified:true});
+      if(!emailReady||!baseUrl)return json(res,503,{error:'Verification email is not configured.'});
+      const now=Date.now();
+      const token=randomBytes(32).toString('hex');
+      const key=digest(token);
+      const expires=now+30*60000;
+      const issued=await db.prepare(`INSERT INTO email_verifications (user_id,token,expires) VALUES (?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET token=excluded.token,expires=excluded.expires
+        WHERE email_verifications.expires<=? RETURNING user_id`).get(user.id,key,expires,expires-60000);
+      if(!issued)return json(res,429,{error:'Wait a minute before requesting another link.'});
+      try{await sendEmail(user.email,'Verify your MovieDetect email','Verify your email within 30 minutes: '+baseUrl+'/verify-email#'+token);}
+      catch{
+        await db.prepare('DELETE FROM email_verifications WHERE token=?').run(key);
+        return json(res,502,{error:'Unable to send verification email. Try again.'});
+      }
+      return json(res,200,{requested:true});
+    }
+    const {name,theme,installmentReminders,avatar}=await readBody(req,100000);
+    if(typeof name!=='string'||!name.trim()||name.length>100||!['light','dark'].includes(theme)||typeof installmentReminders!=='boolean')
+      return json(res,400,{error:'Enter a name and valid profile preferences.'});
+    if(avatar!==undefined&&avatar!==''&&!validAvatar(avatar))
+      return json(res,400,{error:'Choose a supported profile picture.'});
+    await db.transaction(async tx=>{
+      await tx.prepare('UPDATE users SET name=? WHERE id=?').run(name.trim(),user.id);
+      await tx.prepare(`INSERT INTO account_profiles (user_id,avatar,theme,installment_reminders)
+        VALUES (?,COALESCE(?,''),?,?) ON CONFLICT(user_id) DO UPDATE SET
+        avatar=COALESCE(?,account_profiles.avatar),theme=excluded.theme,installment_reminders=excluded.installment_reminders`)
+        .run(user.id,avatar??null,theme,Number(installmentReminders),avatar??null);
+    });
+    return json(res,200,{user:publicUser(await getUser(req))});
+  }
   if (path==='/api/auth/signout') {
     const token=tokenFrom(req);
     if (token) await db.prepare('DELETE FROM sessions WHERE token=?').run(digest(token));
@@ -118,7 +169,7 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     await beginSession(req,res,result.id);
     return json(res,201,{user:{id:Number(result.id),email:address,name:name.trim(),saved:[]}});
   }
-  const user=await db.prepare('SELECT * FROM users WHERE email=?').get(address);
+  const user=await db.prepare('SELECT users.*,avatar,theme,installment_reminders,verified_at FROM users LEFT JOIN account_profiles ON account_profiles.user_id=users.id WHERE email=?').get(address);
   const supplied=await hashPassword(password,user?.salt || 'moviedetect-placeholder-salt',64);
   if (!user || !timingSafeEqual(supplied,Buffer.from(user.password,'hex'))) return json(res,401,{error:'The email or password is incorrect.'});
   await beginSession(req,res,user.id);

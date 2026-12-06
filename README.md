@@ -46,3 +46,8 @@ Use the **Session pooler** connection string from Supabase Connect as the
 `DATABASE_URL` secret on the Render backend. Use a URL-encoded database password.
 The backend uses verified TLS and switches to PostgreSQL when this variable is set.
 SQLite remains the local default when the variable is absent.
+
+Existing Supabase deployments also need `migrations/profile-and-payment-history.sql`.
+It adds private profile, email-verification, and payment-date tables for the
+backend role. Set the Resend sender and API key to enable verification email.
+Live Stripe receipts are available after the backend records a confirmed payment.

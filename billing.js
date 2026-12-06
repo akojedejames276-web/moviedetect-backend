@@ -106,7 +106,10 @@ async function settle(order,step,providerId){
     const fresh=await tx.prepare('SELECT * FROM memberships WHERE id=?').get(order.id);
     if(fresh?.paid===step){
       const inserted=await tx.prepare('INSERT INTO membership_payments VALUES (?,?,?) ON CONFLICT DO NOTHING RETURNING step').get(order.id,step,providerId);
-      if(inserted)await tx.prepare('UPDATE memberships SET paid=paid+1 WHERE id=? AND paid=?').run(order.id,step);
+      if(inserted){
+        await tx.prepare('UPDATE memberships SET paid=paid+1 WHERE id=? AND paid=?').run(order.id,step);
+        await tx.prepare('INSERT INTO payment_record_dates VALUES (?,?,?)').run(order.id,step,new Date().toISOString());
+      }
     }
     return describe(await tx.prepare('SELECT * FROM memberships WHERE id=?').get(order.id));
   });
@@ -138,7 +141,37 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
   }
   const user=await getUser(req);
   if(!user)return json(res,401,{error:'Sign in to manage a membership.'});
-  if(path==='/api/billing/memberships'&&req.method==='GET')return json(res,200,{memberships:(await memberByUser.all(user.id)).map(order=>describe(order))});
+  if(path==='/api/billing/memberships'&&req.method==='GET'){
+    const orders=await memberByUser.all(user.id);
+    const memberships=orders.map(order=>describe(order));
+    const records=await db.prepare(`SELECT p.membership_id,p.step,p.provider_id,d.paid_at FROM membership_payments p
+      JOIN memberships m ON m.id=p.membership_id
+      LEFT JOIN payment_record_dates d ON d.membership_id=p.membership_id AND d.step=p.step
+      WHERE m.user_id=? ORDER BY COALESCE(d.paid_at,m.started) DESC,p.step DESC`).all(user.id);
+    const byId=new Map(orders.map(order=>[order.id,order]));
+    const payments=records.map(record=>{
+      const order=byId.get(record.membership_id);
+      return {plan:membershipName(order.plan,order.term), installment:order.split?record.step+1:null,
+        receipt:!order.sandbox&&stripeReady&&!stripeTestMode&&record.provider_id.startsWith('cs_live_')?
+          '/api/billing/receipt?id='+encodeURIComponent(order.id)+'&step='+record.step:null,
+        paidAt:record.paid_at, amount:stepAmount(order,record.step),currency:order.currency,sandbox:Boolean(order.sandbox)};
+    });
+    return json(res,200,{memberships,payments});
+  }
+  if(path==='/api/billing/receipt'&&req.method==='GET'){
+    if(!stripeReady||stripeTestMode)return json(res,503,{error:'Live receipts are unavailable.'});
+    const params=new URL(req.url,'http://localhost').searchParams;
+    const row=await db.prepare(`SELECT p.provider_id FROM membership_payments p JOIN memberships m ON m.id=p.membership_id
+      WHERE m.user_id=? AND m.sandbox=0 AND m.id=? AND p.step=?`)
+      .get(user.id,params.get('id'),['0','1','2'].indexOf(params.get('step')));
+    if(!row?.provider_id.startsWith('cs_live_'))return json(res,404,{error:'Receipt not found.'});
+    try{
+      const session=await stripe('checkout/sessions/'+encodeURIComponent(row.provider_id)+'?expand%5B%5D=payment_intent.latest_charge');
+      const url=new URL(session.payment_intent?.latest_charge?.receipt_url);
+      if(url.protocol!=='https:'||url.hostname!=='pay.stripe.com')throw new Error('Unexpected receipt URL');
+      return json(res,200,{url:url.href});
+    }catch{return json(res,502,{error:'The receipt is temporarily unavailable.'});}
+  }
   if(path!=='/api/billing/checkout'||req.method!=='POST')return json(res,404,{error:'Not found'});
   const {id,plan,currency,split,term=3}=await readBody(req);
   let order;

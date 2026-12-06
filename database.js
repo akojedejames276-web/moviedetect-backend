@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS viewer_reminders (
   user_id INTEGER NOT NULL REFERENCES users(id), event_id TEXT NOT NULL,
   PRIMARY KEY(user_id,event_id)
 );`);
+  sqlite.exec(readFileSync(new URL('./profile-schema.sql',import.meta.url),'utf8'));
   if(!sqlite.prepare('PRAGMA table_info(memberships)').all().some(column=>column.name==='term'))
     sqlite.exec('ALTER TABLE memberships ADD COLUMN term INTEGER NOT NULL DEFAULT 3');
 }
