@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync,readFileSync } from 'node:fs';
 import pg from 'pg';
 
 const url=process.env.DATABASE_URL;
@@ -7,9 +7,11 @@ let pool, sqlite;
 let queued=Promise.resolve();
 
 if(url){
+  const supabase=/\.pooler\.supabase\.com$|\.supabase\.co$/.test(new URL(url).hostname);
+  const ca=supabase?readFileSync(new URL('./certs/supabase-root.crt',import.meta.url)):undefined;
   pool=new pg.Pool({
     connectionString:url,
-    ssl:{rejectUnauthorized:true},
+    ssl:{rejectUnauthorized:true,ca},
     onConnect:client=>client.query('SET search_path TO moviedetect'),
     max:5,
     connectionTimeoutMillis:5000
