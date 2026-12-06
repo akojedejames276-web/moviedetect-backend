@@ -79,3 +79,10 @@ recurring Prices, an explicit renewal policy, and separate subscription and
 invoice webhook handlers.
 
 Set `MOVIEDETECT_WATCHMODE_KEY` on the backend to enable regional provider links for mapped titles. TMDB/JustWatch listings remain available independently.
+
+For licensed MP4 and HLS assets, add subtitle or caption tracks to the stream
+configuration with a language tag, label, and HTTPS WebVTT URL. The media and
+caption host must allow the frontend origin via CORS. For HLS feeds, subtitle
+tracks can also be carried by the manifest. Embedded YouTube films use the
+captions supplied by the publisher. The included Blender Open Movies use the
+official full-film embeds and display source and license credits.

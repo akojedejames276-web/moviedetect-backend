@@ -16,7 +16,14 @@
     {
       "id": "bunny",
       "access": "free",
-      "stream": {"type": "provider", "url": "https://peach.blender.org/"}
+      "stream": {
+        "type": "hls",
+        "url": "https://example.com/authorized-film.m3u8",
+        "subtitles": [
+          {"language": "en", "label": "English", "url": "https://example.com/subtitles/en.vtt"},
+          {"language": "fr", "label": "Français", "url": "https://example.com/subtitles/fr.vtt"}
+        ]
+      }
     }
   ]
 }

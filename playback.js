@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { openFilms } from './open-films.js';
 
 const categories=new Set(['Football','Concerts','Awards']);
 const plans=new Set(['movies','live','all']);
@@ -16,10 +17,24 @@ function safeUrl(value) {
   try { const url=new URL(value); return url.protocol==='https:' && !url.username && !url.password ? url.href:null; }
   catch { return null; }
 }
+function subtitleTracks(values){
+  if(!Array.isArray(values))return [];
+  const languages=new Set();
+  return values.slice(0,20).flatMap(item=>{
+    const url=safeUrl(item?.url);
+    if(!url||!new URL(url).pathname.toLowerCase().endsWith('.vtt')||typeof item.language!=='string'||
+      !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(item.language)||typeof item.label!=='string'||!item.label.trim())return [];
+    const language=item.language.toLowerCase();
+    if(languages.has(language))return [];
+    languages.add(language);
+    return [{url,language,label:item.label.trim().slice(0,60),kind:item.kind==='captions'?'captions':'subtitles'}];
+  });
+}
 function source(value) {
   if(value?.type==='youtube' && allowedYoutube.test(value.id)) return {type:'youtube',id:value.id};
   const url=safeUrl(value?.url);
-  if(url && ['mp4','hls','provider'].includes(value.type)) return {type:value.type,url};
+  if(url&&value.type==='provider')return {type:value.type,url};
+  if(url&&['mp4','hls'].includes(value.type))return {type:value.type,url,subtitles:subtitleTracks(value.subtitles)};
   return null;
 }
 function loadLibrary() {
@@ -40,8 +55,10 @@ function loadLibrary() {
 }
 function parseAccess(value,fallback) {return value==='free'||plans.has(value)?value:fallback;}
 const library=loadLibrary();
-if(!library.titles.some(item=>item.id==='bunny')){
-  library.titles.push({id:'bunny',stream:{type:'youtube',id:'YE7VzlLtp-4'},access:'free',countries:null});
+for(const {id,videoId} of [{id:'bunny',videoId:'YE7VzlLtp-4'},...openFilms]){
+  if(!library.titles.some(item=>item.id===id)){
+    library.titles.push({id,stream:{type:'youtube',id:videoId},access:'free',countries:null});
+  }
 }
 const isoNow=()=>new Date().toISOString();
 export function listEvents(now=isoNow()) {

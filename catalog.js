@@ -1,3 +1,4 @@
+import { openFilms } from './open-films.js';
 import extraShows from './show-catalog.json' with { type:'json' };
 import { extraMovies } from './movie-catalog.js';
 
@@ -59,3 +60,9 @@ severance.officialProvider={name:'Apple TV',url:'https://www.apple.com/tv-pr/ori
 const bunny=titles.find(title=>title.id==='bunny');
 bunny.runtime=10;
 bunny.attribution='Big Buck Bunny © 2008 Blender Foundation, licensed under CC BY 3.0.';
+
+titles.push(...openFilms.map(({videoId,sourceUrl,license,...film})=>({
+  ...film,poster:'catalog-placeholder',openFilm:true,attribution:'© Blender Foundation · '+license,licenseSource:sourceUrl
+})));
+bunny.openFilm=true;
+bunny.licenseSource='https://peach.blender.org/about/';
