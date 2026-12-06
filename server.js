@@ -7,7 +7,7 @@ import { accountApi,getUser } from './accounts.js';
 import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
-import { providerReady,watchOptions } from './watch-options.js';
+import { providerReady,watchOptions,regionalFreeMovies } from './watch-options.js';
 import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory } from './playback.js';
 
 const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
@@ -100,6 +100,22 @@ createServer(async (req,res) => {
     if(path==='/api/offline-matcher.js' && req.method==='GET'){
       res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Content-Length':matcherSource.length,'Cache-Control':'no-cache'});
       return res.end(matcherSource);
+    }
+    if(req.method==='GET'&&path==='/api/watch-free'){
+      const country=url.searchParams.get('country')||'';
+      if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
+      if(limited(req,path,65))return json(res,429,{error:'Try again in a minute.'});
+      const local=titles.filter(title=>title.type!=='tv').flatMap(title=>{
+        const stream=resolvePlayback('title',title.id);
+        if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
+          return [{id:title.id,title:title.title,year:title.year,kind:'in-app'}];
+        }
+        const provider=title.freeProvider;
+        return provider?.market===country?[{id:title.id,title:title.title,year:title.year,kind:'external',
+          provider:provider.name,url:provider.url,method:'Free'}]:[];
+      });
+      const external=(await regionalFreeMovies(country)).filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
+      return json(res,200,{country,movies:[...local,...external.map(item=>({...item,kind:'external'}))]});
     }
     if(req.method==='GET' && path==='/api/watch-options'){
       const country=url.searchParams.get('country')||'';

@@ -117,3 +117,48 @@ export async function watchOptions(title,country){
     throw new Error('Regional provider lookup unavailable');
   return {configured:true,available:Boolean(link),groups,link,tmdbLink,sources,logos};
 }
+
+const freeMovieCache=new Map();
+let freeMovieRetryAt=0;
+async function moviePoster(tmdbId){
+  if(!tmdbToken)return null;
+  try{
+    const response=await fetch('https://api.themoviedb.org/3/movie/'+tmdbId,{
+      headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(2800)
+    });
+    if(!response.ok)return null;
+    const {poster_path:poster}=await response.json();
+    return /^\/[A-Za-z0-9]+\.(png|jpg|webp)$/.test(poster||'')?'https://image.tmdb.org/t/p/w342'+poster:null;
+  }catch{return null;}
+}
+
+export function regionalFreeMovies(country){
+  const cached=freeMovieCache.get(country);
+  if(cached?.until>Date.now())return cached.promise;
+  if(!watchmodeKey||Date.now()<freeMovieRetryAt)return Promise.resolve([]);
+  const promise=(async()=>{
+    const url=new URL('https://api.watchmode.com/v1/list-titles/');
+    url.search=new URLSearchParams({regions:country,types:'movie',source_types:'free',limit:'8'});
+    const response=await fetch(url,{headers:{'X-API-Key':watchmodeKey,Accept:'application/json'},signal:AbortSignal.timeout(4500)});
+    if([400,403,404,422].includes(response.status))return [];
+    if(!response.ok)throw new Error('Watchmode free catalog unavailable');
+    const {titles}=await response.json();
+    if(!Array.isArray(titles))return [];
+    const items=await Promise.allSettled(titles.slice(0,8).filter(item=>Number.isInteger(item.tmdb_id)&&
+      item.tmdb_type==='movie'&&typeof item.title==='string'&&Number.isInteger(item.year)).map(async item=>{
+      const sources=await watchmodeSources('movie',item.tmdb_id,country);
+      const offer=sources.find(source=>source.method==='Free'||source.method==='With ads');
+      if(!offer)return null;
+      return {title:item.title,year:item.year,poster:await moviePoster(item.tmdb_id),
+        provider:offer.name,url:offer.url,method:offer.method};
+    }));
+    return items.flatMap(item=>item.status==='fulfilled'&&item.value?[item.value]:[]);
+  })().catch(()=>{
+    freeMovieCache.delete(country);
+    freeMovieRetryAt=Date.now()+60000;
+    return [];
+  });
+  if(freeMovieCache.size>=80)freeMovieCache.delete(freeMovieCache.keys().next().value);
+  freeMovieCache.set(country,{until:Date.now()+86400000,promise});
+  return promise;
+}
