@@ -57,6 +57,8 @@ deploying the pause and hosted card setup endpoints. Stripe Checkout setup mode
 collects card details without an immediate payment. Monthly passes retain their
 original 30-day window while paused.
 
+Use `MOVIEDETECT_SUPPORT_EMAIL` and `MOVIEDETECT_SUPPORT_PHONE` for the public support contacts. Supply the phone in international format.
+
 Optional support links are configured through `MOVIEDETECT_SUPPORT_WHATSAPP`,
 `MOVIEDETECT_SUPPORT_INSTAGRAM`, `MOVIEDETECT_SUPPORT_FACEBOOK`, and
 `MOVIEDETECT_SUPPORT_X`. Use the business's official HTTPS links.

@@ -42,6 +42,12 @@ function limited(req,key,maximum){
   limits.set(identifier,entry);
   return entry.count>maximum;
 }
+const supportEmailAddress=process.env.MOVIEDETECT_SUPPORT_EMAIL||'';
+const supportPhone=process.env.MOVIEDETECT_SUPPORT_PHONE||'';
+const supportContact={
+  email:/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmailAddress)?supportEmailAddress:null,
+  phone:/^\+[1-9]\d{7,14}$/.test(supportPhone)?supportPhone:null
+};
 const supportChannels=Object.fromEntries(Object.entries({
   WhatsApp:process.env.MOVIEDETECT_SUPPORT_WHATSAPP,
   Instagram:process.env.MOVIEDETECT_SUPPORT_INSTAGRAM,
@@ -111,7 +117,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportChannels,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {
