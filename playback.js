@@ -1,3 +1,4 @@
+import { researchQA,researchFilm,resolveResearchFilm } from './research-film.js';
 import { readFileSync } from 'node:fs';
 import { openFilms } from './open-films.js';
 
@@ -74,7 +75,16 @@ export function listEvents(now=isoNow()) {
   })).filter(event=>event.status!=='Replays'||event.playable);
 }
 export function hasLicensedTitles(){return library.titles.length>0;}
-export function availableTitleIds(){return library.titles.map(item=>item.id);}
+export function availableTitleIds(){
+  return [...library.titles.map(item=>item.id),...(researchQA?[researchFilm.id]:[])];
+}
+export async function findPlayback(kind,id){
+  if(researchQA&&kind==='title'&&id===researchFilm.id){
+    const stream=await resolveResearchFilm();
+    return stream?{id,stream,access:'free',countries:null,fullLengthQA:true}:null;
+  }
+  return resolvePlayback(kind,id);
+}
 export function resolvePlayback(kind,id,now=isoNow()){
   if(kind==='title'){
     const item=library.titles.find(item=>item.id===id);

@@ -1,3 +1,4 @@
+import { researchQA,researchFilm } from './research-film.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash,timingSafeEqual } from 'node:crypto';
@@ -8,7 +9,7 @@ import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
 import { providerReady,watchOptions,regionalFreeMovies,findTitlePreview } from './watch-options.js';
-import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory,playbackTrial } from './playback.js';
+import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory,playbackTrial,findPlayback } from './playback.js';
 
 const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
 const proxySecret=process.env.MOVIEDETECT_PROXY_TOKEN;
@@ -110,6 +111,7 @@ createServer(async (req,res) => {
       const inAppOnly=url.searchParams.get('scope')==='in-app';
       const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
       const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
+        if(researchQA&&title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,kind:'in-app'}];
         const stream=resolvePlayback('title',title.id);
         if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
           const movie={id:title.id,title:title.title,year:title.year,description:title.description};
@@ -153,13 +155,15 @@ createServer(async (req,res) => {
     if(req.method==='GET' && path==='/api/playback'){
       const kind=url.searchParams.get('kind');
       if(!['title','event'].includes(kind))return json(res,400,{error:'Choose a title or event.'});
-      const item=resolvePlayback(kind,url.searchParams.get('id'));
-      if(!item)return json(res,404,{error:'No playable stream is available.'});
-      if(!canViewTerritory(item,req.headers))return json(res,451,{error:'Playback is unavailable in your region.'});
       const user=await getUser(req);
       if(kind==='title'&&!user)return json(res,401,{error:'Create a free account or sign in to watch.'});
+      let item;
+      try{item=await findPlayback(kind,url.searchParams.get('id'));}
+      catch{return json(res,503,{error:'The film source is temporarily unavailable. Please try again.'});}
+      if(!item)return json(res,404,{error:'No playable stream is available.'});
+      if(!canViewTerritory(item,req.headers))return json(res,451,{error:'Playback is unavailable in your region.'});
       if(!await accessGranted(user,item.access))return json(res,403,{error:'This stream requires an active membership.'});
-      const capApplies=playbackTrial&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
+      const capApplies=playbackTrial&&!item.fullLengthQA&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
       const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
       return json(res,200,{stream:item.stream,trialLimitSeconds});
     }
@@ -181,7 +185,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,playbackTrial,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,playbackTrial,researchQA,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {

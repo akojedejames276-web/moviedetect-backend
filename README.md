@@ -94,3 +94,18 @@ Set an optional `previewVideoId` on an event in `MOVIEDETECT_STREAMS_FILE` to th
 11-character YouTube ID of an official, embeddable promo or preview. The public
 event catalog exposes this preview ID. Full event playback uses the separately
 configured stream, access rules, and territories.
+
+### Private full-film QA
+
+Run separate frontend and backend instances with `MOVIEDETECT_RESEARCH_QA=1` and the
+same randomly generated `MOVIEDETECT_PROXY_TOKEN`. On the frontend only, set a
+separate `MOVIEDETECT_QA_PASSWORD` of at least 16 characters. Invite testers over
+HTTPS with the username `tester` and share the password privately. Each tester
+then creates a MovieDetect account in the QA database. Use a fresh database and
+the QA-specific `BACKEND_URL` and `PUBLIC_ORIGIN`. Enable Stripe test credentials
+only if testing billing.
+
+Search for “Nina Paley animated Ramayana jazz” and open **Sita Sings the Blues**
+from the results. The backend checks the Internet Archive credit, license and
+feature-length file at playback time. Only this QA fixture bypasses the existing
+15-minute demo limit when both modes are enabled.
