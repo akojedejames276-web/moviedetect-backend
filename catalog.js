@@ -63,7 +63,7 @@ bunny.runtime=10;
 bunny.attribution='Big Buck Bunny © 2008 Blender Foundation, licensed under CC BY 3.0.';
 
 titles.push(...openFilms.map(({videoId,sourceUrl,license,...film})=>({
-  ...film,poster:'catalog-placeholder',openFilm:true,attribution:'© Blender Foundation · '+license,licenseSource:sourceUrl
+  ...film,poster:'catalog-placeholder',posterUrl:'https://i.ytimg.com/vi/'+videoId+'/hqdefault.jpg',openFilm:true,attribution:'© Blender Foundation · '+license,licenseSource:sourceUrl
 })));
 bunny.openFilm=true;
 bunny.licenseSource='https://peach.blender.org/about/';

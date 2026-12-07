@@ -204,3 +204,29 @@ export async function findTitlePreview(title){
   previewCache.set(title.id,entry);
   return entry.promise;
 }
+
+const regionalTrendingCache=new Map();
+export async function regionalTrending(country){
+  if(!tmdbToken)return [];
+  const cached=regionalTrendingCache.get(country);
+  if(cached?.until>Date.now())return cached.promise;
+  const catalogIds=new Map(Object.entries(identifiers).map(([id,tmdbId])=>[tmdbId,id]));
+  const entry={until:Date.now()+30*60000};
+  entry.promise=(async()=>{
+    const pages=await Promise.allSettled([1,2,3].map(async page=>{
+      const params=new URLSearchParams({watch_region:country,
+        with_watch_monetization_types:'flatrate|free|ads|rent|buy',sort_by:'popularity.desc',
+        include_adult:'false',page:String(page)});
+      const result=await fetch('https://api.themoviedb.org/3/discover/movie?'+params,{
+        headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(4500)
+      });
+      if(!result.ok)throw new Error('Regional popularity unavailable');
+      return (await result.json()).results||[];
+    }));
+    if(pages.every(page=>page.status==='rejected'))entry.until=Date.now()+60000;
+    return [...new Set(pages.flatMap(page=>page.value||[]).map(movie=>catalogIds.get(movie.id)).filter(Boolean))].slice(0,12);
+  })();
+  if(regionalTrendingCache.size>=120)regionalTrendingCache.delete(regionalTrendingCache.keys().next().value);
+  regionalTrendingCache.set(country,entry);
+  return entry.promise;
+}

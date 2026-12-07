@@ -9,7 +9,7 @@ import { accountApi,getUser } from './accounts.js';
 import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
-import { providerReady,watchOptions,regionalFreeMovies,findTitlePreview } from './watch-options.js';
+import { providerReady,watchOptions,regionalFreeMovies,findTitlePreview,regionalTrending } from './watch-options.js';
 import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory,playbackTrial,playbackCountry } from './playback.js';
 
 const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
@@ -117,13 +117,10 @@ createServer(async (req,res) => {
         const stream=resolvePlayback('title',title.id);
         if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
           const movie={id:title.id,title:title.title,year:title.year,description:title.description};
-          if(trial&&stream.stream.type==='youtube'){
-            return [{...movie,kind:'external',provider:'YouTube',url:'https://www.youtube.com/watch?v='+stream.stream.id}];
-          }
           if(trial&&stream.stream.type==='provider'){
             return [{...movie,kind:'external',provider:'official provider',url:stream.stream.url}];
           }
-          return [{...movie,kind:'in-app'}];
+          return [{...movie,kind:'in-app',provider:stream.stream.type==='youtube'?'YouTube':undefined}];
         }
         if(inAppOnly)return [];
         const provider=title.freeProvider;
@@ -139,6 +136,12 @@ createServer(async (req,res) => {
       const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
       const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
       return json(res,200,{country,movies:matches,nextPage});
+    }
+    if(req.method==='GET'&&path==='/api/regional-trending'){
+      const country=url.searchParams.get('country')||'';
+      if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
+      if(limited(req,path,65))return json(res,429,{error:'Try again in a minute.'});
+      return json(res,200,{country,ids:await regionalTrending(country)});
     }
     if(req.method==='GET'&&path==='/api/title-preview'){
       const title=titles.find(item=>item.id===url.searchParams.get('id'));

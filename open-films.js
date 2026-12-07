@@ -10,5 +10,17 @@ export const openFilms=[
   {id:'spring',title:'Spring',year:2019,genre:'Animation',runtime:8,productionCountries:['NL'],
     description:'A shepherd girl and her dog face ancient spirits as the seasons change.',
     clues:'shepherd girl dog spring spirits animation blender',videoId:'WhWc3b3KhnY',
-    sourceUrl:'https://studio.blender.org/projects/spring/pages/about/',license:'CC BY 4.0'}
+    sourceUrl:'https://studio.blender.org/projects/spring/pages/about/',license:'CC BY 4.0'},
+  {id:'elephants-dream',title:'Elephants Dream',year:2006,genre:'Animation',runtime:11,productionCountries:['NL'],
+    description:'Two travelers explore the strange machinery of a vast mechanical world.',
+    clues:'blender prodog emo orange mechanical world animation',videoId:'TLkA0RELQ1g',
+    sourceUrl:'https://orange.blender.org/about/',license:'CC BY 2.5'},
+  {id:'charge',title:'Charge',year:2022,genre:'Sci-fi',runtime:4,productionCountries:['NL'],
+    description:'In an energy-starved world, an intruder enters a battery factory and meets its security droid.',
+    clues:'blender battery factory power security droid animation',videoId:'UXqq0ZvbOnk',
+    sourceUrl:'https://studio.blender.org/projects/charge/',license:'CC BY 4.0'},
+  {id:'wing-it',title:'Wing It!',year:2023,genre:'Animation',runtime:5,productionCountries:['NL'],
+    description:'A cat and a dog get swept into a chaotic adventure involving a spaceship.',
+    clues:'blender spaceship cat dog cartoon open movie',videoId:'u9lj-c29dxI',
+    sourceUrl:'https://studio.blender.org/projects/wing-it/',license:'CC BY 4.0'}
 ];
