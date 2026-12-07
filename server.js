@@ -228,7 +228,7 @@ createServer(async (req,res) => {
       const skipped=new Set((url.searchParams.get('skip')||'').split(',').slice(0,16));
       const item=eligible.find(candidate=>!skipped.has(sourceKey(candidate)));
       if(!item)return json(res,404,{error:'No other eligible playback source is available.'});
-      const capApplies=playbackTrial&&!item.fullLengthQA&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
+      const capApplies=playbackTrial&&item.access!=='free'&&!item.fullLengthQA&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
       const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
       return json(res,200,{stream:item.stream,trialLimitSeconds,sourceKey:sourceKey(item),hasFallback:eligible.some(candidate=>sourceKey(candidate)!==sourceKey(item)&&!skipped.has(sourceKey(candidate)))});
     }
