@@ -45,3 +45,14 @@ ALTER TABLE moviedetect.firebase_accounts ENABLE ROW LEVEL SECURITY;
 GRANT SELECT,INSERT ON moviedetect.firebase_accounts TO moviedetect_app;
 DROP POLICY IF EXISTS backend_firebase_accounts ON moviedetect.firebase_accounts;
 CREATE POLICY backend_firebase_accounts ON moviedetect.firebase_accounts TO moviedetect_app USING (true) WITH CHECK (true);
+
+-- Source-level viewer ratings.
+CREATE TABLE IF NOT EXISTS moviedetect.playback_source_ratings (
+ source_id TEXT NOT NULL,
+ user_id INTEGER NOT NULL REFERENCES moviedetect.users(id) ON DELETE CASCADE,
+ rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+ PRIMARY KEY (source_id,user_id)
+);
+ALTER TABLE moviedetect.playback_source_ratings ENABLE ROW LEVEL SECURITY;
+GRANT SELECT,INSERT,UPDATE ON moviedetect.playback_source_ratings TO moviedetect_app;
+CREATE POLICY backend_playback_ratings ON moviedetect.playback_source_ratings TO moviedetect_app USING (true) WITH CHECK (true);

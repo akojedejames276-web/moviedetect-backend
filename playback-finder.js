@@ -4,6 +4,7 @@ import { researchQA,youtubeResearchUpload } from './research-film.js';
 import { alternateTitleStreams,findPlayback as savedPlayback } from './playback.js';
 import { tmdbIdForTitle,watchOptions } from './watch-options.js';
 import { streamingAvailabilitySources,streamingAvailabilityReady } from './streaming-availability.js';
+import { titleMetadata } from './omdb.js';
 import { episodeIdentity } from './tvmaze.js';
 
 const nexstreamKey=process.env.MOVIEDETECT_NEXSTREAM_API_KEY?.trim();
@@ -121,7 +122,11 @@ async function approvedYoutube(id,country){
 
 const youtubeSearchCache=new Map();
 async function searchApprovedYoutube(title,country){
-  if(!youtubeKey||!discoveryChannels.length||title?.type==='tv'||!Number.isInteger(title?.runtime))return null;
+  if(!youtubeKey||!discoveryChannels.length||!title||title.type==='tv')return null;
+  const ratingMetadata=Number.isInteger(title.runtime)?null:await titleMetadata(title);
+  const runtime=Number.isInteger(title.runtime)?title.runtime:
+    Number(/^(\d+) min$/.exec(ratingMetadata?.runtime||'')?.[1]);
+  if(!Number.isInteger(runtime)||runtime<=0)return null;
   const key=title.id+':'+country;
   let result=youtubeSearchCache.get(key);
   if(!result||result.until<=Date.now()){
@@ -148,7 +153,7 @@ async function searchApprovedYoutube(title,country){
     const label=normalized(video?.snippet?.title).replace(/ full (movie|film)$/,'');
     if(label!==expected)return null;
     const duration=durationSeconds(video?.contentDetails?.duration);
-    if(Math.abs(duration-title.runtime*60)>90)return null;
+    if(Math.abs(duration-runtime*60)>90)return null;
     const source={...candidate,fullDurationSeconds:duration};
     const checked=await verifyUpload(source);
     return checked.status==='verified'&&youtubePlayableIn(checked.region,country)?
@@ -180,7 +185,14 @@ export async function rankYoutubeTitles(entries){
 }
 
 export function sourceKey(item){
-  return createHash('sha256').update(item.stream.type+':'+(item.stream.id||item.stream.url)).digest('hex').slice(0,24);
+  let identity=item.stream.id||item.stream.url;
+  if(item.stream.type==='nexstream'){
+    const url=new URL(identity);
+    url.searchParams.delete('apikey');
+    url.searchParams.delete('progress');
+    identity=url.href;
+  }
+  return createHash('sha256').update(item.stream.type+':'+identity).digest('hex').slice(0,24);
 }
 
 export function rankPlayback(items){
@@ -255,7 +267,7 @@ async function collectPlayback({kind,id,title,country,season,episode}){
   const items=rankPlayback(candidates);
   let discovery;
   let discoveryFailed=false;
-  if(!items.length&&title){
+  if(title&&(!items.length||items.every(item=>item.stream.type==='nexstream'))){
     try{discovery=await watchOptions(title,country,{includeLogos:false});}catch{discoveryFailed=true;}
   }
   const externalFree=discovery?.sources?.some(source=>['Free','With ads'].includes(source.method))||

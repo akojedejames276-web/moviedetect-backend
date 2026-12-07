@@ -1,3 +1,4 @@
+import { sourceRatings,rateSource } from './playback-ratings.js';
 import { episodeSchedule,tvmazePremiumStatus } from './tvmaze.js';
 import { omdbReady,titleMetadata } from './omdb.js';
 import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
@@ -233,11 +234,12 @@ createServer(async (req,res) => {
       }));
       return json(res,200,{titles:Object.fromEntries(results)});
     }
-    if(req.method==='GET' && path==='/api/playback'){
+    if((req.method==='GET'||req.method==='POST')&&path==='/api/playback'){
+      const ratingRequest=req.method==='POST';
       const kind=url.searchParams.get('kind');
       if(!['title','episode','event'].includes(kind))return json(res,400,{error:'Choose a title or event.'});
       const user=await getUser(req);
-      if(kind!=='event'&&!user)return json(res,401,{error:'Create a free account or sign in to watch.'});
+      if((ratingRequest||kind!=='event')&&!user)return json(res,401,{error:'Create a free account or sign in to watch.'});
       const id=url.searchParams.get('id');
       const title=kind==='event'?null:await catalogTitle(id);
       const season=Number(url.searchParams.get('season'));
@@ -263,13 +265,38 @@ createServer(async (req,res) => {
       const eligible=items.filter((_,index)=>grants[index]);
       if(!eligible.length)return json(res,403,{error:'This stream requires an active membership.'});
       const skipped=new Set((url.searchParams.get('skip')||'').split(',').slice(0,16));
-      const item=eligible.find(candidate=>!skipped.has(sourceKey(candidate)));
+      const active=new Map();
+      for(const candidate of eligible){
+        const key=sourceKey(candidate);
+        if(!skipped.has(key)&&!active.has(key))active.set(key,candidate);
+      }
+      const desired=url.searchParams.get('source');
+      const prefix=[kind,id,kind==='episode'?season:'',kind==='episode'?episode:''].join(':')+':';
+      if(desired&&!active.has(desired))return json(res,404,{error:'This playback source is no longer available.'});
+      if(ratingRequest){
+        if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected JSON.'});
+        const {rating}=await readBody(req);
+        if(!desired||!Number.isInteger(rating)||rating<1||rating>5)return json(res,400,{error:'Choose a rating from 1 to 5.'});
+        return json(res,200,{rating:await rateSource(prefix+desired,user.id,rating)});
+      }
+      const ratings=await sourceRatings([...active.keys()].map(key=>prefix+key),user?.id).catch(()=>new Map());
+      const choices=[...active].map(([key,candidate])=>{
+        const {type,url,subtitles}=candidate.stream;
+        const host=url?new URL(url).hostname:'';
+        const provider=type==='nexstream'?'NexStream':type==='youtube'?'YouTube':
+          host==='upload.wikimedia.org'?'Wikimedia Commons':host==='archive.org'?'Internet Archive':'Direct stream';
+        return {key,provider,qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
+          rating:ratings.get(prefix+key)||null};
+      }).sort((a,b)=>(b.qualityHeight||0)-(a.qualityHeight||0)||
+        (b.rating?.average||0)-(a.rating?.average||0)||(b.rating?.votes||0)-(a.rating?.votes||0));
+      const selected=desired||choices[0]?.key;
+      const item=active.get(selected);
       if(!item)return json(res,404,{error:'No other eligible playback source is available.'});
       const capApplies=playbackTrial&&item.access!=='free'&&!item.fullLengthQA&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
       const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
       const requestedProgress=Number(url.searchParams.get('progress'));
       const progress=Number.isSafeInteger(requestedProgress)&&requestedProgress>0&&requestedProgress<=86400?requestedProgress:0;
-      return json(res,200,{stream:streamWithProgress(item,progress),trialLimitSeconds,sourceKey:sourceKey(item),hasFallback:eligible.some(candidate=>sourceKey(candidate)!==sourceKey(item)&&!skipped.has(sourceKey(candidate)))});
+      return json(res,200,{stream:streamWithProgress(item,progress),trialLimitSeconds,sourceKey:selected,sources:choices,hasFallback:choices.length>1});
     }
     if(req.method==='POST' && path==='/api/transcribe'){
       if(!aiReady)return json(res,503,{error:'Audio file transcription requires a configured provider.'});
