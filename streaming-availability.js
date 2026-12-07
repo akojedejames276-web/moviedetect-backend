@@ -1,7 +1,23 @@
 const directKey=process.env.MOVIEDETECT_STREAMING_AVAILABILITY_KEY;
 const rapidKey=process.env.MOVIEDETECT_STREAMING_AVAILABILITY_RAPIDAPI_KEY;
 export const streamingAvailabilityReady=Boolean(directKey||rapidKey);
-const root=directKey?'https://api.movieofthenight.com/v4/':'https://streaming-availability.p.rapidapi.com/';
+const clients=[
+  directKey&&{root:'https://api.movieofthenight.com/v4/',headers:{'X-API-Key':directKey}},
+  rapidKey&&{root:'https://streaming-availability.p.rapidapi.com/',
+    headers:{'X-RapidAPI-Key':rapidKey,'X-RapidAPI-Host':'streaming-availability.p.rapidapi.com'}}
+].filter(Boolean);
+async function getShow(path,params){
+  for(const {root,headers} of clients){
+    try{
+      const url=new URL(path,root);
+      url.search=params;
+      const response=await fetch(url,{headers:{...headers,Accept:'application/json'},signal:AbortSignal.timeout(3500),redirect:'error'});
+      if(response.status===404)return null;
+      if(response.ok)return await response.json();
+    }catch{}
+  }
+  throw new Error('Streaming Availability offer lookup failed');
+}
 const methods=new Map([
   ['free','Free'],['subscription','Subscription'],['addon','Add-on subscription'],['rent','Rent'],['buy','Buy']
 ]);
@@ -23,16 +39,9 @@ export function streamingAvailabilitySources(type,id,country,{language='en',gran
   if(cached?.until>Date.now())return cached.promise;
   const entry={until:Date.now()+3600000};
   entry.promise=(async()=>{
-    const url=new URL('shows/'+encodeURIComponent(titleId),root);
-    url.searchParams.set('country',market);
-    url.searchParams.set('output_language',language);
-    if(type==='tv')url.searchParams.set('series_granularity',granularity);
-    const headers=directKey?{'X-API-Key':directKey}:
-      {'X-RapidAPI-Key':rapidKey,'X-RapidAPI-Host':'streaming-availability.p.rapidapi.com'};
-    const response=await fetch(url,{headers:{...headers,Accept:'application/json'},signal:AbortSignal.timeout(4000),redirect:'error'});
-    if(response.status===404)return [];
-    if(!response.ok)throw new Error('Streaming Availability offer lookup failed');
-    const show=await response.json();
+    const params=new URLSearchParams({country:market,output_language:language});
+    if(type==='tv')params.set('series_granularity',granularity);
+    const show=await getShow('shows/'+encodeURIComponent(titleId),params);
     if(show?.tmdbId!==titleId)return [];
     const optionsFor=item=>{
       const options=item?.streamingOptions?.[market];

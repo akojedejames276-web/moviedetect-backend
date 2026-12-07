@@ -1,3 +1,4 @@
+import { omdbReady,titleMetadata } from './omdb.js';
 import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
 import { homeFeed,findHomeTitle,homeTitles } from './home-feed.js';
 import { commonsFilm } from './commons-playback.js';
@@ -107,7 +108,7 @@ createServer(async (req,res) => {
     if(path.startsWith('/api/admin/')){
       return await adminApi(req,res,url,{json,readBody,catalog:()=>[...new Map([...homeTitles(),...titles].map(item=>[item.id,item])).values()],
         integrations:{NexStream:nexstreamReady,'Playback Finder':finderReady,OpenAI:aiReady,'Watch providers':providerReady,
-          'Email verification':Boolean(emailReady&&baseUrl),'Support email':supportReady,Stripe:stripeReady}});
+          'Email verification':Boolean(emailReady&&baseUrl),'Support email':supportReady,OMDb:omdbReady,Stripe:stripeReady}});
     }
     if(path==='/api/offline-matcher.js' && req.method==='GET'){
       res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Content-Length':matcherSource.length,'Cache-Control':'no-cache'});
@@ -170,6 +171,13 @@ createServer(async (req,res) => {
       if(!title)return json(res,404,{error:'Title not found.'});
       if(limited(req,path,65))return json(res,429,{error:'Try again in a minute.'});
       return json(res,200,{trailer:title.trailer||await findTitlePreview(title)});
+    }
+    if(req.method==='GET'&&path==='/api/title-metadata'){
+      if(!omdbReady)return json(res,200,{metadata:null});
+      if(limited(req,path,60))return json(res,429,{error:'Try again in a minute.'});
+      const title=await catalogTitle(url.searchParams.get('id'));
+      if(!title)return json(res,404,{error:'Title not found.'});
+      return json(res,200,{metadata:await titleMetadata(title)});
     }
     if(req.method==='GET' && path==='/api/watch-options'){
       const country=url.searchParams.get('country')||'';
@@ -274,7 +282,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,playbackTrial,researchQA,finderReady,nexstreamReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,playbackTrial,researchQA,finderReady,nexstreamReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {
