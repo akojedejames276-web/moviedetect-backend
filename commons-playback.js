@@ -14,7 +14,7 @@ export async function commonsPlayback(id){
   if(cached?.until>Date.now())return cached.promise;
   const entry={until:Date.now()+3600000};
   entry.promise=(async()=>{
-    const params=new URLSearchParams({action:'query',format:'json',formatversion:'2',titles:file,prop:'imageinfo',iiprop:'url|mime|extmetadata'});
+    const params=new URLSearchParams({action:'query',format:'json',formatversion:'2',titles:file,prop:'imageinfo',iiprop:'url|mime|size|extmetadata'});
     const response=await fetch('https://commons.wikimedia.org/w/api.php?'+params,{
       headers:{'User-Agent':'MovieDetect/1.0 (info@moviedetect.ai)'},signal:AbortSignal.timeout(5000)
     });
@@ -25,7 +25,7 @@ export async function commonsPlayback(id){
       image.extmetadata?.LicenseShortName?.value!=='CC BY-SA 3.0')return null;
     const url=new URL(image.url);
     if(url.origin!=='https://upload.wikimedia.org'||!url.pathname.startsWith('/wikipedia/commons/'))return null;
-    return {id,access:'free',countries:null,stream:{type:'webm',url:url.origin+url.pathname}};
+    return {id,access:'free',countries:null,qualityHeight:image.height,stream:{type:'webm',url:url.origin+url.pathname}};
   })().catch(error=>{if(cached===entry)cached=null;throw error;});
   cached=entry;
   return entry.promise;

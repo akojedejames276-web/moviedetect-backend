@@ -133,3 +133,9 @@ is approved to embed. Results must match the catalog title, year and runtime,
 and pass the same public video, embed, and territory checks. Unmatched results
 are not playable. The Wikimedia Commons connector currently verifies the
 approved **Cosmos Laundromat** release and license.
+
+For quality ranking, the stream configuration may contain multiple records for
+the same title ID. Set `qualityHeight` to the verified vertical resolution
+of each stream in pixels. Access and territory checks apply before quality
+ranking. YouTube's HD flag is an estimate for ranking purposes. The embedded
+player selects playback resolution.

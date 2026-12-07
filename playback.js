@@ -59,10 +59,11 @@ function loadLibrary() {
     }),
     titles:(config.titles||[]).flatMap(item=>{
       const stream=source(item.stream);
-      return stream && /^[a-z0-9-]{1,80}$/.test(item.id)?[{id:item.id,stream,access:parseAccess(item.access,'movies'),countries:territories(item.countries)}]:[];
+      return stream && /^[a-z0-9-]{1,80}$/.test(item.id)?[{id:item.id,stream,qualityHeight:qualityHeight(item.qualityHeight),access:parseAccess(item.access,'movies'),countries:territories(item.countries)}]:[];
     })
   };
 }
+function qualityHeight(value){return Number.isInteger(value)&&value>=144&&value<=4320?value:0;}
 function parseAccess(value,fallback) {return value==='free'||plans.has(value)?value:fallback;}
 const library=loadLibrary();
 for(const {id,videoId} of [{id:'bunny',videoId:'YE7VzlLtp-4'},...openFilms]){
@@ -77,6 +78,7 @@ export function listEvents(now=isoNow()) {
     playable:now>=event.start && Boolean(now<event.end?stream:replay)
   })).filter(event=>event.status!=='Replays'||event.playable);
 }
+export function alternateTitleStreams(id){return library.titles.filter(item=>item.id===id).slice(1);}
 export function hasLicensedTitles(){return library.titles.length>0;}
 export function availableTitleIds(){
   return [...library.titles.map(item=>item.id),commonsFilm.id,...(researchQA?[researchFilm.id]:[])];
@@ -84,7 +86,7 @@ export function availableTitleIds(){
 export async function findPlayback(kind,id){
   if(researchQA&&kind==='title'&&id===researchFilm.id){
     const stream=await resolveResearchFilm();
-    return stream?{id,stream,access:'free',countries:null,fullLengthQA:true}:null;
+    return stream?{id,stream,access:'free',countries:null,qualityHeight:480,fullLengthQA:true}:null;
   }
   return resolvePlayback(kind,id);
 }
@@ -93,7 +95,7 @@ export function resolvePlayback(kind,id,now=isoNow()){
     const item=library.titles.find(item=>item.id===id);
     if(!item)return null;
     const trialSource=playbackTrial&&item.stream.type==='youtube'&&trialNativeSources.get(id);
-    return trialSource?{...item,stream:trialSource}:item;
+    return trialSource?{...item,stream:trialSource,qualityHeight:1080}:item;
   }
   const event=library.events.find(item=>item.id===id);
   if(!event || now<event.start) return null;

@@ -1,5 +1,5 @@
 import { commonsFilm } from './commons-playback.js';
-import { findPlayback,finderReady,researchYoutubeStatus } from './playback-finder.js';
+import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles } from './playback-finder.js';
 import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -123,7 +123,7 @@ createServer(async (req,res) => {
             return [{...movie,kind:'external',provider:'official provider',url:stream.stream.url}];
           }
           const videoId=stream.stream.type==='youtube'?stream.stream.id:title.youtubeVideoId;
-          return [{...movie,kind:'in-app',provider:videoId?'YouTube':undefined}];
+          return [{...movie,kind:'in-app',provider:videoId?'YouTube':undefined,videoId}];
         }
         if(inAppOnly)return [];
         const provider=title.freeProvider;
@@ -133,14 +133,18 @@ createServer(async (req,res) => {
       if((await youtube)?.status==='verified'){
         const {id,title,year}=youtubeResearchFilm;
         const videoId=youtubeResearchUpload.videoId;
-        local.unshift({id,title,year,kind:'in-app',provider:'YouTube',
+        local.unshift({id,title,year,kind:'in-app',provider:'YouTube',videoId,
           poster:'https://i.ytimg.com/vi/'+videoId+'/hqdefault.jpg'});
       }
-      if(inAppOnly)return json(res,200,{country,movies:youtubeOnly?local.filter(movie=>movie.provider==='YouTube'):local,nextPage:null});
+      const publicMovie=({videoId,...movie})=>movie;
+      if(inAppOnly){
+        const selected=youtubeOnly?await rankYoutubeTitles(local.filter(movie=>movie.provider==='YouTube')):local;
+        return json(res,200,{country,movies:selected.map(publicMovie),nextPage:null});
+      }
       const {items,nextPage}=await regionalFreeMovies(country,page);
       const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
       const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
-      return json(res,200,{country,movies:matches,nextPage});
+      return json(res,200,{country,movies:matches.map(publicMovie),nextPage});
     }
     if(req.method==='GET'&&path==='/api/regional-trending'){
       const country=url.searchParams.get('country')||'';
@@ -170,6 +174,24 @@ createServer(async (req,res) => {
       if(limited(req,path,15))return json(res,429,{error:'Try again in a minute.'});
       return json(res,200,await researchYoutubeStatus(req.headers));
     }
+    if(req.method==='GET'&&path==='/api/playback-availability'){
+      const kind=url.searchParams.get('kind')==='event'?'event':'title';
+      const country=playbackCountry(req.headers)||url.searchParams.get('country')||'US';
+      const ids=[...new Set((url.searchParams.get('ids')||'').split(','))];
+      if(!/^[A-Z]{2}$/.test(country)||ids.length>8||ids.some(id=>!/^[a-z0-9-]{1,80}$/.test(id)))return json(res,400,{error:'Choose up to eight catalog titles.'});
+      if(limited(req,path,40))return json(res,429,{error:'Try again in a minute.'});
+      const user=await getUser(req);
+      const results=await Promise.all(ids.map(async id=>{
+        const title=titles.find(entry=>entry.id===id);
+        if(kind==='title'&&!title)return [id,'unavailable'];
+        const result=await findPlayback({kind,id,title,country,headers:req.headers,season:0,episode:0})
+          .catch(()=>({items:[],unavailable:true}));
+        const eligible=await Promise.all(result.items.map(item=>accessGranted(user,item.access)));
+        return [id,eligible.includes(true)?'available':result.items.length?'membership':
+          result.regionRestricted?'region':result.unavailable?'retry':'unavailable'];
+      }));
+      return json(res,200,{titles:Object.fromEntries(results)});
+    }
     if(req.method==='GET' && path==='/api/playback'){
       const kind=url.searchParams.get('kind');
       if(!['title','episode','event'].includes(kind))return json(res,400,{error:'Choose a title or event.'});
@@ -187,17 +209,22 @@ createServer(async (req,res) => {
       if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
       if(kind==='title'&&!title)return json(res,404,{error:'Title not found.'});
       if(limited(req,path,75))return json(res,429,{error:'Try again in a minute.'});
-      const {item,offers,directory,unavailable}=await findPlayback({kind,id,title,country,season,episode,headers:req.headers});
-      if(!item){
-        const error=offers?.length||directory?'A free listing exists, but there is no verified in-app stream for this title.':
-          unavailable?'A playback source could not be checked. Please try again.':'No verified in-app stream is available.';
-        return json(res,unavailable&&!offers?.length&&!directory?503:404,{error});
+      const result=await findPlayback({kind,id,title,country,season,episode,headers:req.headers});
+      if(!result.items.length){
+        if(result.regionRestricted)return json(res,451,{error:'Playback is unavailable in your region.'});
+        const error=result.externalFree?'A free listing exists, but there is no verified in-app stream for this title.':
+          result.unavailable?'A playback source could not be checked. Please try again.':'No verified in-app stream is available.';
+        return json(res,result.unavailable&&!result.externalFree?503:404,{error});
       }
-      if(!canViewTerritory(item,req.headers))return json(res,451,{error:'Playback is unavailable in your region.'});
-      if(!await accessGranted(user,item.access))return json(res,403,{error:'This stream requires an active membership.'});
+      const grants=await Promise.all(result.items.map(item=>accessGranted(user,item.access)));
+      const eligible=result.items.filter((_,index)=>grants[index]);
+      if(!eligible.length)return json(res,403,{error:'This stream requires an active membership.'});
+      const skipped=new Set((url.searchParams.get('skip')||'').split(',').slice(0,16));
+      const item=eligible.find(candidate=>!skipped.has(sourceKey(candidate)));
+      if(!item)return json(res,404,{error:'No other eligible playback source is available.'});
       const capApplies=playbackTrial&&!item.fullLengthQA&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
       const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
-      return json(res,200,{stream:item.stream,trialLimitSeconds});
+      return json(res,200,{stream:item.stream,trialLimitSeconds,sourceKey:sourceKey(item),hasFallback:eligible.some(candidate=>sourceKey(candidate)!==sourceKey(item)&&!skipped.has(sourceKey(candidate)))});
     }
     if(req.method==='POST' && path==='/api/transcribe'){
       if(!aiReady)return json(res,503,{error:'Audio file transcription requires a configured provider.'});
