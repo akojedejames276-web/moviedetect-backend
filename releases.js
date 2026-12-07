@@ -1,6 +1,6 @@
 import { db } from './database.js';
 import { titles } from './catalog.js';
-import { canViewTerritory,resolvePlayback } from './playback.js';
+import { resolvePlayback } from './playback.js';
 import { providerReady,watchOptions } from './watch-options.js';
 
 const titleById=new Map(titles.map(title=>[title.id,title]));
@@ -13,7 +13,7 @@ export function releaseReminderAvailable(title,country){
   return dateKey(title.releaseDates?.[country]||title.nextEpisode);
 }
 
-export async function titleReminders(userId,{checkProviders=false,headers={}}={}){
+export async function titleReminders(userId,{checkProviders=false}={}){
   const rows=await savedKeys.all(userId);
   return Promise.all(rows.flatMap(({id})=>{
     const parsed=keyPattern.exec(id);
@@ -27,7 +27,7 @@ export async function titleReminders(userId,{checkProviders=false,headers={}}={}
         if(result.date)result.status=result.date<=new Date().toISOString().slice(0,10)?'release-date-reached':'scheduled';
       }else if(kind==='playback'){
         const stream=resolvePlayback('title',titleId);
-        if(stream&&(stream.countries===null||stream.countries.includes(country)&&canViewTerritory(stream,headers))){
+        if(stream){
           result.status='available';result.access=stream.access;
         }
       }else if(!providerReady){

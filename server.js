@@ -1,6 +1,6 @@
 import { homeFeed,findHomeTitle,homeTitles } from './home-feed.js';
 import { commonsFilm } from './commons-playback.js';
-import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles } from './playback-finder.js';
+import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles,nexstreamReady,streamWithProgress } from './playback-finder.js';
 import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -12,7 +12,7 @@ import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
 import { providerReady,watchOptions,regionalFreeMovies,findTitlePreview,regionalTrending } from './watch-options.js';
-import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory,playbackTrial,playbackCountry } from './playback.js';
+import { listEvents,availableTitleIds,resolvePlayback,playbackTrial,playbackCountry } from './playback.js';
 
 const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
 const proxySecret=process.env.MOVIEDETECT_PROXY_TOKEN;
@@ -121,7 +121,7 @@ createServer(async (req,res) => {
           genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,kind:'in-app',
           provider:title.id===commonsFilm.id?'Wikimedia Commons':'Internet Archive'}];
         const stream=resolvePlayback('title',title.id);
-        if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
+        if(stream?.access==='free'){
           const movie={id:title.id,title:title.title,year:title.year,genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,description:title.description};
           if(trial&&stream.stream.type==='provider'){
             return [{...movie,kind:'external',provider:'official provider',url:stream.stream.url}];
@@ -194,7 +194,7 @@ createServer(async (req,res) => {
           .catch(()=>({items:[],unavailable:true}));
         const eligible=await Promise.all(result.items.map(item=>accessGranted(user,item.access)));
         return [id,eligible.includes(true)?'available':result.items.length?'membership':
-          result.regionRestricted?'region':result.unavailable?'retry':'unavailable'];
+          result.unavailable?'retry':'unavailable'];
       }));
       return json(res,200,{titles:Object.fromEntries(results)});
     }
@@ -217,7 +217,6 @@ createServer(async (req,res) => {
       if(limited(req,path,75))return json(res,429,{error:'Try again in a minute.'});
       const result=await findPlayback({kind,id,title,country,season,episode,headers:req.headers});
       if(!result.items.length){
-        if(result.regionRestricted)return json(res,451,{error:'Playback is unavailable in your region.'});
         const error=result.externalFree?'A free listing exists, but there is no verified in-app stream for this title.':
           result.unavailable?'A playback source could not be checked. Please try again.':'No verified in-app stream is available.';
         return json(res,result.unavailable&&!result.externalFree?503:404,{error});
@@ -230,7 +229,9 @@ createServer(async (req,res) => {
       if(!item)return json(res,404,{error:'No other eligible playback source is available.'});
       const capApplies=playbackTrial&&item.access!=='free'&&!item.fullLengthQA&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
       const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
-      return json(res,200,{stream:item.stream,trialLimitSeconds,sourceKey:sourceKey(item),hasFallback:eligible.some(candidate=>sourceKey(candidate)!==sourceKey(item)&&!skipped.has(sourceKey(candidate)))});
+      const requestedProgress=Number(url.searchParams.get('progress'));
+      const progress=Number.isSafeInteger(requestedProgress)&&requestedProgress>0&&requestedProgress<=86400?requestedProgress:0;
+      return json(res,200,{stream:streamWithProgress(item,progress),trialLimitSeconds,sourceKey:sourceKey(item),hasFallback:eligible.some(candidate=>sourceKey(candidate)!==sourceKey(item)&&!skipped.has(sourceKey(candidate)))});
     }
     if(req.method==='POST' && path==='/api/transcribe'){
       if(!aiReady)return json(res,503,{error:'Audio file transcription requires a configured provider.'});
@@ -250,7 +251,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,playbackTrial,researchQA,finderReady,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,playbackTrial,researchQA,finderReady,nexstreamReady,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {

@@ -18,9 +18,6 @@ export function playbackCountry(headers){
   const country=regionHeader&&headers[regionHeader];
   return typeof country==='string'&&/^[A-Z]{2}$/i.test(country)?country.toUpperCase():null;
 }
-export function canViewTerritory(item,headers){
-  return item.countries===null||item.countries.includes(playbackCountry(headers));
-}
 const allowedYoutube=/^[A-Za-z0-9_-]{11}$/;
 function safeUrl(value) {
   try { const url=new URL(value); return url.protocol==='https:' && !url.username && !url.password ? url.href:null; }

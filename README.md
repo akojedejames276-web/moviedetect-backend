@@ -93,7 +93,7 @@ official full-film embeds and display source and license credits.
 Set an optional `previewVideoId` on an event in `MOVIEDETECT_STREAMS_FILE` to the
 11-character YouTube ID of an official, embeddable promo or preview. The public
 event catalog exposes this preview ID. Full event playback uses the separately
-configured stream, access rules, and territories.
+configured stream and account access rules.
 
 ### Private full-film QA
 
@@ -123,19 +123,27 @@ array) to add a publisher-approved source. Each record carries the catalog
 explicit array or `null` for worldwide). For an episode add numeric `season`
 and `episode` and use `kind=episode` with those values in the playback API.
 Approve each specific full upload before adding it. Video metadata is
-rechecked every five minutes. Restricted videos require a trusted market
-header via the existing region configuration. The browsing-country parameter
-is used for external listings only.
+rechecked every five minutes. The browsing-country parameter is used for external listings. Embedded players
+handle their own playback availability.
 
 For on-demand YouTube discovery, set `MOVIEDETECT_YOUTUBE_DISCOVERY_CHANNEL_IDS`
 to up to three comma-separated channel IDs whose complete releases MovieDetect
 is approved to embed. Results must match the catalog title, year and runtime,
-and pass the same public video, embed, and territory checks. Unmatched results
+and pass the same public video and embed checks. Unmatched results
 are not playable. The Wikimedia Commons connector currently verifies the
 approved **Cosmos Laundromat** release and license.
 
 For quality ranking, the stream configuration may contain multiple records for
 the same title ID. Set `qualityHeight` to the verified vertical resolution
-of each stream in pixels. Access and territory checks apply before quality
+of each stream in pixels. Account access checks apply before quality
 ranking. YouTube's HD flag is an estimate for ranking purposes. The embedded
 player selects playback resolution.
+
+### NexStream embeds
+
+Set `MOVIEDETECT_NEXSTREAM_API_KEY` on the backend to enable the NexStream
+movie and episode player. Use a key issued for the frontend domain. The Finder
+uses the title's TMDB ID and accepts season and episode numbers for TV.
+The embedded player receives the domain-locked key. MovieDetect no longer
+filters in-app playback sources by viewer country. The selected country
+still controls catalog discovery and provider listings.

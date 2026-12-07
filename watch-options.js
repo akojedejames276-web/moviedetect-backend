@@ -10,6 +10,7 @@ const identifiers={
 };
 const idsByTmdb=new Map(Object.entries(identifiers).map(([id,tmdb])=>[tmdb,id]));
 export const catalogIdForTmdb=id=>idsByTmdb.get(id);
+export const tmdbIdForTitle=title=>title?.tmdbId||identifiers[title?.id];
 const tmdbToken=process.env.MOVIEDETECT_TMDB_TOKEN;
 const watchmodeKey=process.env.MOVIEDETECT_WATCHMODE_KEY;
 export const providerReady=Boolean(tmdbToken||watchmodeKey);
@@ -99,7 +100,7 @@ async function tmdbSources(type,id,country){
 
 
 export async function watchOptions(title,country,{includeLogos=true}={}){
-  const id=title.tmdbId||identifiers[title.id];
+  const id=tmdbIdForTitle(title);
   if(!providerReady||!Number.isInteger(id))return {configured:providerReady,available:false};
   const type=title.type==='tv'?'tv':'movie';
   const [tmdb,watchmode]=await Promise.allSettled([
@@ -189,7 +190,7 @@ export async function findTitlePreview(title){
   const entry={until:Date.now()+3600000};
   entry.promise=(async()=>{
     const type=title.type==='tv'?'tv':'movie';
-    let id=title.tmdbId||identifiers[title.id];
+    let id=tmdbIdForTitle(title);
     if(!id){
       const params=new URLSearchParams({query:title.title,[type==='tv'?'first_air_date_year':'year']:String(title.year)});
       const {results}=await fetchTmdb('/search/'+type+'?'+params);
