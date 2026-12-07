@@ -1,3 +1,5 @@
+import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
+
 const identifiers={
   lionheart:518740,dangal:360814,'three-idiots':20453,
   blade:414906,dune:438631,maverick:361743,matrix:603,oppenheimer:872585,avatar:76600,
@@ -13,7 +15,7 @@ export const catalogIdForTmdb=id=>idsByTmdb.get(id);
 export const tmdbIdForTitle=title=>title?.tmdbId||identifiers[title?.id];
 const tmdbToken=process.env.MOVIEDETECT_TMDB_TOKEN;
 const watchmodeKey=process.env.MOVIEDETECT_WATCHMODE_KEY;
-export const providerReady=Boolean(tmdbToken||watchmodeKey);
+export const providerReady=Boolean(tmdbToken||watchmodeKey||streamingAvailabilityReady);
 const watchmodeCache=new Map();
 const sourceTypes=new Map([['sub','Subscription'],['free','Free'],['ads','With ads'],['rent','Rent'],['buy','Buy'],['tve','TV subscription']]);
 let watchmodeLogoCache;
@@ -99,24 +101,36 @@ async function tmdbSources(type,id,country){
 }
 
 
-export async function watchOptions(title,country,{includeLogos=true}={}){
+export async function watchOptions(title,country,{includeLogos=true,language='en'}={}){
   const id=tmdbIdForTitle(title);
   if(!providerReady||!Number.isInteger(id))return {configured:providerReady,available:false};
   const type=title.type==='tv'?'tv':'movie';
-  const [tmdb,watchmode]=await Promise.allSettled([
+  const [tmdb,watchmode,availability]=await Promise.allSettled([
     tmdbToken?tmdbSources(type,id,country):null,
-    watchmodeKey?watchmodeSources(type,id,country):[]
+    watchmodeKey?watchmodeSources(type,id,country):[],
+    streamingAvailabilityReady?streamingAvailabilitySources(type,id,country,{language}):[]
   ]);
   const groups=tmdb.value?.groups||[];
   const tmdbLink=tmdb.value?.link||null;
   const logos=tmdb.value?.logos||{};
   const records=watchmode.value||[];
   const watchmodeIcons=includeLogos&&records.length?await watchmodeLogos():new Map();
-  const sources=records.map(({providerId,...record})=>({
-    ...record,logo:watchmodeIcons.get(providerId)||logos[record.name]||null
-  }));
+  const sourcesByOffer=new Map();
+  for(const source of [
+    ...records.map(({providerId,...record})=>({
+      ...record,logo:watchmodeIcons.get(providerId)||logos[record.name]||null,listingProvider:'Watchmode'
+    })),
+    ...(availability.value||[])
+  ]){
+    const key=source.name.toLowerCase()+':'+source.method;
+    const previous=sourcesByOffer.get(key);
+    if(!previous)sourcesByOffer.set(key,{...source,logo:includeLogos?source.logo:null});
+    else if(includeLogos&&!previous.logo)previous.logo=source.logo;
+  }
+  const sources=[...sourcesByOffer.values()];
   const link=tmdbLink||sources[0]?.url||null;
-  if(!link&&((tmdbToken&&tmdb.status==='rejected')||(watchmodeKey&&watchmode.status==='rejected')))
+  if(!link&&((tmdbToken&&tmdb.status==='rejected')||(watchmodeKey&&watchmode.status==='rejected')||
+    (streamingAvailabilityReady&&availability.status==='rejected')))
     throw new Error('Regional provider lookup unavailable');
   return {configured:true,available:Boolean(link),groups,link,tmdbLink,sources,logos};
 }

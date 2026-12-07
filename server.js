@@ -1,3 +1,4 @@
+import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
 import { homeFeed,findHomeTitle,homeTitles } from './home-feed.js';
 import { commonsFilm } from './commons-playback.js';
 import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles,nexstreamReady,streamWithProgress } from './playback-finder.js';
@@ -12,7 +13,7 @@ import { accountApi,getUser } from './accounts.js';
 import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
-import { providerReady,watchOptions,regionalFreeMovies,findTitlePreview,regionalTrending } from './watch-options.js';
+import { tmdbIdForTitle,providerReady,watchOptions,regionalFreeMovies,findTitlePreview,regionalTrending } from './watch-options.js';
 import { listEvents,availableTitleIds,resolvePlayback,playbackTrial,playbackCountry } from './playback.js';
 
 const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
@@ -175,7 +176,18 @@ createServer(async (req,res) => {
       const title=await catalogTitle(url.searchParams.get('id'));
       if(!title||! /^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a title and market.'});
       if(providerReady&&limited(req,'providers',100))return json(res,429,{error:'Too many provider requests.'});
-      try {return json(res,200,await watchOptions(title,country));}
+      const granularity=url.searchParams.get('granularity')||'show';
+      const requestedLanguage=url.searchParams.get('language');
+      const language=['en','es','fr','tr'].includes(requestedLanguage)?requestedLanguage:'en';
+      if(!['show','season','episode'].includes(granularity)||(granularity!=='show'&&title.type!=='tv'))
+        return json(res,400,{error:'Choose valid series details.'});
+      try {
+        if(granularity==='show')return json(res,200,await watchOptions(title,country,{language}));
+        const id=tmdbIdForTitle(title);
+        const seasons=streamingAvailabilityReady&&Number.isSafeInteger(id)?
+          await streamingAvailabilitySources('tv',id,country,{language,granularity}):[];
+        return json(res,200,{seasons});
+      }
       catch{return json(res,502,{error:'Watch providers are temporarily unavailable.'});}
     }
     if(['/api/viewer/recommendations','/api/viewer/releases','/api/billing/payment-method'].includes(path)&&limited(req,path,30))
@@ -262,7 +274,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,playbackTrial,researchQA,finderReady,nexstreamReady,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,playbackTrial,researchQA,finderReady,nexstreamReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {

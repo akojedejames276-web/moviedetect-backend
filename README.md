@@ -180,3 +180,11 @@ For local development, run the Auth and Firestore emulators with
 `npx -y firebase-tools@latest emulators:start --only auth,firestore --project moviedetectai`.
 Use the local host values from `firebase.json` for
 `FIREBASE_AUTH_EMULATOR_HOST` and `FIRESTORE_EMULATOR_HOST`.
+
+### Streaming Availability
+
+Set `MOVIEDETECT_STREAMING_AVAILABILITY_KEY` for a Movie of the Night API key,
+or `MOVIEDETECT_STREAMING_AVAILABILITY_RAPIDAPI_KEY` for a RapidAPI key. MovieDetect
+merges regional offers for mapped movie and TV titles into the existing watch
+options. Provider deep links are availability information. The Finder continues
+to use verified in-app sources for playback.
