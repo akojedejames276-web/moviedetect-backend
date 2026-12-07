@@ -109,14 +109,6 @@ createServer(async (req,res) => {
       if(!Number.isSafeInteger(page)||page<1)return json(res,400,{error:'Choose a valid results page.'});
       const inAppOnly=url.searchParams.get('scope')==='in-app';
       const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
-      const cutoff=new Date();
-      cutoff.setUTCDate(1);
-      cutoff.setUTCMonth(cutoff.getUTCMonth()-6);
-      const lastDay=new Date(Date.UTC(cutoff.getUTCFullYear(),cutoff.getUTCMonth()+1,0)).getUTCDate();
-      cutoff.setUTCDate(Math.min(lastDay,new Date().getUTCDate()));
-      const cutoffDay=cutoff.toISOString().slice(0,10);
-      const oldEnough=title=>/^\d{4}-\d{2}-\d{2}$/.test(title.releaseDate||'')?
-        title.releaseDate<=cutoffDay:title.year<cutoff.getUTCFullYear();
       const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
         const stream=resolvePlayback('title',title.id);
         if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
@@ -138,7 +130,7 @@ createServer(async (req,res) => {
       const {items,nextPage}=await regionalFreeMovies(country,page);
       const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
       const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
-      return json(res,200,{country,movies:trial?matches.filter(oldEnough):matches,nextPage});
+      return json(res,200,{country,movies:matches,nextPage});
     }
     if(req.method==='GET' && path==='/api/watch-options'){
       const country=url.searchParams.get('country')||'';
@@ -159,6 +151,7 @@ createServer(async (req,res) => {
       if(!item)return json(res,404,{error:'No playable stream is available.'});
       if(!canViewTerritory(item,req.headers))return json(res,451,{error:'Playback is unavailable in your region.'});
       const user=await getUser(req);
+      if(kind==='title'&&!user)return json(res,401,{error:'Create a free account or sign in to watch.'});
       if(!await accessGranted(user,item.access))return json(res,403,{error:'This stream requires an active membership.'});
       const capApplies=playbackTrial&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
       const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
