@@ -6,6 +6,7 @@ const sourceTypes=['nexstream','youtube','mp4','webm','hls'];
 const queues={messages:'messages',feedback:'title_feedback'};
 let initialized;
 function adminSchema(){
+  if(process.env.DATABASE_URL)return;
   initialized??=(async()=>{
     await db.prepare(`CREATE TABLE IF NOT EXISTS admin_preference (
       source TEXT PRIMARY KEY, enabled INTEGER NOT NULL
