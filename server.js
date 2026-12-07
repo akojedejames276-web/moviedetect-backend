@@ -1,3 +1,4 @@
+import { findPlayback,finderReady } from './playback-finder.js';
 import { researchQA,researchFilm } from './research-film.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -9,7 +10,7 @@ import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
 import { providerReady,watchOptions,regionalFreeMovies,findTitlePreview } from './watch-options.js';
-import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory,playbackTrial,findPlayback } from './playback.js';
+import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory,playbackTrial,playbackCountry } from './playback.js';
 
 const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
 const proxySecret=process.env.MOVIEDETECT_PROXY_TOKEN;
@@ -154,13 +155,27 @@ createServer(async (req,res) => {
     if(path.startsWith('/api/billing/'))return await billingApi(req,res,path,readBody,readRaw,json);
     if(req.method==='GET' && path==='/api/playback'){
       const kind=url.searchParams.get('kind');
-      if(!['title','event'].includes(kind))return json(res,400,{error:'Choose a title or event.'});
+      if(!['title','episode','event'].includes(kind))return json(res,400,{error:'Choose a title or event.'});
       const user=await getUser(req);
-      if(kind==='title'&&!user)return json(res,401,{error:'Create a free account or sign in to watch.'});
-      let item;
-      try{item=await findPlayback(kind,url.searchParams.get('id'));}
-      catch{return json(res,503,{error:'The film source is temporarily unavailable. Please try again.'});}
-      if(!item)return json(res,404,{error:'No playable stream is available.'});
+      if(kind!=='event'&&!user)return json(res,401,{error:'Create a free account or sign in to watch.'});
+      const id=url.searchParams.get('id');
+      const title=kind==='event'?null:titles.find(entry=>entry.id===id);
+      const season=Number(url.searchParams.get('season'));
+      const episode=Number(url.searchParams.get('episode'));
+      if(kind==='episode'&&(title?.type!=='tv'||!url.searchParams.has('season')||
+        !Number.isSafeInteger(season)||season<0||!Number.isSafeInteger(episode)||episode<1)){
+        return json(res,400,{error:'Choose a TV show, season, and episode.'});
+      }
+      const country=playbackCountry(req.headers)||url.searchParams.get('country')||'US';
+      if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
+      if(kind==='title'&&!title)return json(res,404,{error:'Title not found.'});
+      if(limited(req,path,75))return json(res,429,{error:'Try again in a minute.'});
+      const {item,offers,directory,unavailable}=await findPlayback({kind,id,title,country,season,episode,headers:req.headers});
+      if(!item){
+        const error=offers?.length||directory?'Free viewing is listed with an external provider.':
+          unavailable?'A playback source could not be checked. Please try again.':'No verified in-app stream is available.';
+        return json(res,unavailable&&!offers?.length&&!directory?503:404,{error,offers,directory});
+      }
       if(!canViewTerritory(item,req.headers))return json(res,451,{error:'Playback is unavailable in your region.'});
       if(!await accessGranted(user,item.access))return json(res,403,{error:'This stream requires an active membership.'});
       const capApplies=playbackTrial&&!item.fullLengthQA&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
@@ -185,7 +200,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,playbackTrial,researchQA,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,playbackTrial,researchQA,finderReady,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {

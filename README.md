@@ -109,3 +109,20 @@ Search for “Nina Paley animated Ramayana jazz” and open **Sita Sings the Blu
 from the results. The backend checks the Internet Archive credit, license and
 feature-length file at playback time. Only this QA fixture bypasses the existing
 15-minute demo limit when both modes are enabled.
+
+### Playback finder sources
+
+The finder checks the configured stream library first, including scheduled live
+events and replays. If no stream is configured for a title, it checks approved
+YouTube videos for in-app playback and looks up separate free provider listings
+through Watchmode and TMDB in parallel.
+
+Set `MOVIEDETECT_YOUTUBE_API_KEY` and `MOVIEDETECT_APPROVED_YOUTUBE` (a JSON
+array) to add a publisher-approved source. Each record carries the catalog
+`id`, `videoId`, `channelId`, `fullDurationSeconds`, and `countries` (an
+explicit array or `null` for worldwide). For an episode add numeric `season`
+and `episode` and use `kind=episode` with those values in the playback API.
+Approve each specific full upload before adding it. Video metadata is
+rechecked every five minutes. Restricted videos require a trusted market
+header via the existing region configuration. The browsing-country parameter
+is used for external listings only.

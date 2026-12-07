@@ -13,10 +13,12 @@ const regionHeader=process.env.MOVIEDETECT_REGION_HEADER?.toLowerCase();
 function territories(value){
   return Array.isArray(value)?value.filter(country=>typeof country==='string'&&/^[A-Z]{2}$/.test(country)):null;
 }
-export function canViewTerritory(item,headers){
-  if(item.countries===null)return true;
+export function playbackCountry(headers){
   const country=regionHeader&&headers[regionHeader];
-  return typeof country==='string'&&item.countries.includes(country.toUpperCase());
+  return typeof country==='string'&&/^[A-Z]{2}$/i.test(country)?country.toUpperCase():null;
+}
+export function canViewTerritory(item,headers){
+  return item.countries===null||item.countries.includes(playbackCountry(headers));
 }
 const allowedYoutube=/^[A-Za-z0-9_-]{11}$/;
 function safeUrl(value) {

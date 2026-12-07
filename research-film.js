@@ -24,7 +24,7 @@ export function resolveResearchFilm(){
       const response=await fetch('https://archive.org/metadata/'+archiveItem,{signal:AbortSignal.timeout(6000)});
       if(!response.ok)throw new Error('Archive lookup failed.');
       const {metadata,files}=await response.json();
-      if(metadata?.title!==researchFilm.title||metadata.creator!=='Nina Paley'||
+      if(metadata?.title!==researchFilm.title||metadata.creator!=='Nina Paley'||String(metadata.date).slice(0,4)!==String(researchFilm.year)||
         !/^https?:\/\/creativecommons\.org\/publicdomain\/zero\/1\.0\/?$/.test(metadata.licenseurl||''))return null;
       const movie=files?.find(file=>file.name===fileName&&Number(file.length)>=3600);
       if(!movie)return null;

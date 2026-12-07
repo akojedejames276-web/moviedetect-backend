@@ -96,7 +96,7 @@ async function tmdbSources(type,id,country){
 }
 
 
-export async function watchOptions(title,country){
+export async function watchOptions(title,country,{includeLogos=true}={}){
   const id=identifiers[title.id];
   if(!providerReady||!Number.isInteger(id))return {configured:providerReady,available:false};
   const type=title.type==='tv'?'tv':'movie';
@@ -108,7 +108,7 @@ export async function watchOptions(title,country){
   const tmdbLink=tmdb.value?.link||null;
   const logos=tmdb.value?.logos||{};
   const records=watchmode.value||[];
-  const watchmodeIcons=records.length?await watchmodeLogos():new Map();
+  const watchmodeIcons=includeLogos&&records.length?await watchmodeLogos():new Map();
   const sources=records.map(({providerId,...record})=>({
     ...record,logo:watchmodeIcons.get(providerId)||logos[record.name]||null
   }));
