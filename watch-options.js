@@ -121,16 +121,17 @@ export async function watchOptions(title,country){
 const freeMovieCache=new Map();
 let freeMovieRetryAt=0;
 const noFreeMovies={items:[],nextPage:null};
-async function moviePoster(tmdbId){
-  if(!tmdbToken)return null;
+async function movieDetails(tmdbId){
+  if(!tmdbToken)return {};
   try{
     const response=await fetch('https://api.themoviedb.org/3/movie/'+tmdbId,{
       headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(2800)
     });
-    if(!response.ok)return null;
-    const {poster_path:poster}=await response.json();
-    return /^\/[A-Za-z0-9]+\.(png|jpg|webp)$/.test(poster||'')?'https://image.tmdb.org/t/p/w342'+poster:null;
-  }catch{return null;}
+    if(!response.ok)return {};
+    const {poster_path:poster,release_date:releaseDate,overview}=await response.json();
+    return {poster:/^\/[A-Za-z0-9]+\.(png|jpg|webp)$/.test(poster||'')?'https://image.tmdb.org/t/p/w342'+poster:null,
+      releaseDate,description:typeof overview==='string'?overview.slice(0,360):''};
+  }catch{return {};}
 }
 
 export function regionalFreeMovies(country,page){
@@ -151,7 +152,7 @@ export function regionalFreeMovies(country,page){
       const sources=await watchmodeSources('movie',item.tmdb_id,country);
       const offer=sources.find(source=>source.method==='Free'||source.method==='With ads');
       if(!offer)return null;
-      return {title:item.title,year:item.year,poster:await moviePoster(item.tmdb_id),
+      return {title:item.title,year:item.year,...await movieDetails(item.tmdb_id),
         provider:offer.name,url:offer.url,method:offer.method};
     }));
     return {items:items.flatMap(item=>item.status==='fulfilled'&&item.value?[item.value]:[]),

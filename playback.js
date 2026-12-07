@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { openFilms } from './open-films.js';
 
+export const playbackTrial=process.env.MOVIEDETECT_PLAYBACK_TRIAL==='1';
+const trialNativeSources=new Map([
+  ['tears-of-steel',{type:'webm',url:'https://media.xiph.org/tearsofsteel/tears_of_steel_1080p.webm'}]
+]);
+
 const categories=new Set(['Football','Concerts','Awards']);
 const plans=new Set(['movies','live','all']);
 const regionHeader=process.env.MOVIEDETECT_REGION_HEADER?.toLowerCase();
@@ -70,7 +75,12 @@ export function listEvents(now=isoNow()) {
 export function hasLicensedTitles(){return library.titles.length>0;}
 export function availableTitleIds(){return library.titles.map(item=>item.id);}
 export function resolvePlayback(kind,id,now=isoNow()){
-  if(kind==='title') return library.titles.find(item=>item.id===id) || null;
+  if(kind==='title'){
+    const item=library.titles.find(item=>item.id===id);
+    if(!item)return null;
+    const trialSource=playbackTrial&&item.stream.type==='youtube'&&trialNativeSources.get(id);
+    return trialSource?{...item,stream:trialSource}:item;
+  }
   const event=library.events.find(item=>item.id===id);
   if(!event || now<event.start) return null;
   const stream=now<event.end?event.stream:event.replay;

@@ -8,7 +8,7 @@ import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
 import { providerReady,watchOptions,regionalFreeMovies } from './watch-options.js';
-import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory } from './playback.js';
+import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory,playbackTrial } from './playback.js';
 
 const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
 const proxySecret=process.env.MOVIEDETECT_PROXY_TOKEN;
@@ -108,10 +108,26 @@ createServer(async (req,res) => {
       const page=Number(url.searchParams.get('page')||1);
       if(!Number.isSafeInteger(page)||page<1)return json(res,400,{error:'Choose a valid results page.'});
       const inAppOnly=url.searchParams.get('scope')==='in-app';
+      const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
+      const cutoff=new Date();
+      cutoff.setUTCDate(1);
+      cutoff.setUTCMonth(cutoff.getUTCMonth()-6);
+      const lastDay=new Date(Date.UTC(cutoff.getUTCFullYear(),cutoff.getUTCMonth()+1,0)).getUTCDate();
+      cutoff.setUTCDate(Math.min(lastDay,new Date().getUTCDate()));
+      const cutoffDay=cutoff.toISOString().slice(0,10);
+      const oldEnough=title=>/^\d{4}-\d{2}-\d{2}$/.test(title.releaseDate||'')?
+        title.releaseDate<=cutoffDay:title.year<cutoff.getUTCFullYear();
       const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
         const stream=resolvePlayback('title',title.id);
         if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
-          return [{id:title.id,title:title.title,year:title.year,kind:'in-app'}];
+          const movie={id:title.id,title:title.title,year:title.year,description:title.description};
+          if(trial&&stream.stream.type==='youtube'){
+            return [{...movie,kind:'external',provider:'YouTube',url:'https://www.youtube.com/watch?v='+stream.stream.id}];
+          }
+          if(trial&&stream.stream.type==='provider'){
+            return [{...movie,kind:'external',provider:'official provider',url:stream.stream.url}];
+          }
+          return [{...movie,kind:'in-app'}];
         }
         if(inAppOnly)return [];
         const provider=title.freeProvider;
@@ -121,7 +137,8 @@ createServer(async (req,res) => {
       if(inAppOnly)return json(res,200,{country,movies:local,nextPage:null});
       const {items,nextPage}=await regionalFreeMovies(country,page);
       const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
-      return json(res,200,{country,movies:[...local,...external.map(item=>({...item,kind:'external'}))],nextPage});
+      const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
+      return json(res,200,{country,movies:trial?matches.filter(oldEnough):matches,nextPage});
     }
     if(req.method==='GET' && path==='/api/watch-options'){
       const country=url.searchParams.get('country')||'';
@@ -141,8 +158,11 @@ createServer(async (req,res) => {
       const item=resolvePlayback(kind,url.searchParams.get('id'));
       if(!item)return json(res,404,{error:'No playable stream is available.'});
       if(!canViewTerritory(item,req.headers))return json(res,451,{error:'Playback is unavailable in your region.'});
-      if(!await accessGranted(await getUser(req),item.access))return json(res,403,{error:'This stream requires an active membership.'});
-      return json(res,200,{stream:item.stream});
+      const user=await getUser(req);
+      if(!await accessGranted(user,item.access))return json(res,403,{error:'This stream requires an active membership.'});
+      const capApplies=playbackTrial&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
+      const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
+      return json(res,200,{stream:item.stream,trialLimitSeconds});
     }
     if(req.method==='POST' && path==='/api/transcribe'){
       if(!aiReady)return json(res,503,{error:'Audio file transcription requires a configured provider.'});
@@ -162,7 +182,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,playbackTrial,ai:aiReady,watchProviders:providerReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {
