@@ -1,4 +1,4 @@
-import { episodeSchedule } from './tvmaze.js';
+import { episodeSchedule,tvmazePremiumStatus } from './tvmaze.js';
 import { omdbReady,titleMetadata } from './omdb.js';
 import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
 import { homeFeed,findHomeTitle,homeTitles } from './home-feed.js';
@@ -321,4 +321,7 @@ createServer(async (req,res) => {
     if (!res.headersSent) json(res,400,{error:'Unable to process this request.'});
     else res.end();
   }
-}).listen(Number(process.env.PORT || 4100),'0.0.0.0');
+}).listen(Number(process.env.PORT || 4100),'0.0.0.0',()=>{
+  if(process.env.TVMAZE_USERNAME&&process.env.TVMAZE_API_KEY)
+    void tvmazePremiumStatus().then(status=>console.info('TVmaze premium validation: '+status));
+});

@@ -41,3 +41,21 @@ export function episodeSchedule(title){
   schedules.set(title.id,entry);
   return entry.promise;
 }
+
+export async function tvmazePremiumStatus(){
+  const username=process.env.TVMAZE_USERNAME;
+  const key=process.env.TVMAZE_API_KEY;
+  if(!username||!key)return 'credentials missing';
+  try{
+    const authorization='Basic '+Buffer.from(username+':'+key).toString('base64');
+    const response=await fetch('https://api.tvmaze.com/v1/auth/validate',{
+      headers:{Authorization:authorization,Accept:'application/json'},signal:AbortSignal.timeout(6000),redirect:'error'
+    });
+    if(response.status===401)return 'credentials rejected';
+    if(!response.ok)return 'validation unavailable (HTTP '+response.status+')';
+    const {premium}=await response.json();
+    if(premium===0)return 'authenticated without premium';
+    const plans={1:'Bronze',2:'Silver',3:'Gold'};
+    return Object.hasOwn(plans,premium)?'authenticated ('+plans[premium]+')':'unexpected validation response';
+  }catch{return 'validation unavailable';}
+}
