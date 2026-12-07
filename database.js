@@ -22,6 +22,7 @@ if(url){
   sqlite=new DatabaseSync(process.env.MOVIEDETECT_DATABASE || new URL('./data/moviedetect.db',import.meta.url));
   sqlite.exec(`PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, salt TEXT NOT NULL, password TEXT NOT NULL, saved TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS firebase_accounts (uid TEXT PRIMARY KEY, user_id INTEGER UNIQUE NOT NULL REFERENCES users(id));
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS recovery (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, email TEXT, message TEXT, created TEXT);

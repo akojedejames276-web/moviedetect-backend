@@ -1,3 +1,4 @@
+import { firebaseIdentity,webConfig } from './firebase-service.js';
 import { db } from './database.js';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -17,7 +18,11 @@ const publicUser = row => row ? { id:row.id,name:row.name,email:row.email,saved:
 export async function getUser(req) {
   const token = tokenFrom(req);
   if (!token) return null;
-  return (await db.prepare('SELECT users.*,avatar,theme,installment_reminders,verified_at FROM sessions JOIN users ON users.id=sessions.user_id LEFT JOIN account_profiles ON account_profiles.user_id=users.id WHERE sessions.token=? AND expires>?').get(digest(token),Date.now())) || null;
+  const firebaseJoin=webConfig?' LEFT JOIN firebase_accounts f ON f.user_id=users.id':'';
+  const firebaseFields=webConfig?',f.uid AS firebase_uid':'';
+  return (await db.prepare('SELECT users.*,avatar,theme,installment_reminders,verified_at'+firebaseFields+
+    ' FROM sessions JOIN users ON users.id=sessions.user_id LEFT JOIN account_profiles ON account_profiles.user_id=users.id'+firebaseJoin+
+    ' WHERE sessions.token=? AND expires>?').get(digest(token),Date.now())) || null;
 }
 const cookie = (value,age,req) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${req.headers['x-forwarded-proto']==='https'?' ; Secure':''}`;
 async function beginSession(req,res,id) {
@@ -29,6 +34,41 @@ async function beginSession(req,res,id) {
   res.setHeader('Set-Cookie',cookie(token,lifetime/1000,req));
 }
 export async function accountApi(req,res,path,readBody,json,titles) {
+  if(path==='/api/auth/firebase/config'&&req.method==='GET')return json(res,200,{config:webConfig||null});
+  if(path==='/api/auth/firebase/session'&&req.method==='POST'){
+    if(!webConfig)return json(res,503,{error:'Firebase is awaiting configuration.'});
+    if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected a JSON request.'});
+    const {idToken}=await readBody(req);
+    const identity=await firebaseIdentity(idToken);
+    if(!identity)return json(res,401,{error:'Verify your email or sign in again with Firebase.'});
+    const current=await getUser(req);
+    const {uid,email,name}=identity;
+    const linkConflict=new Error('Firebase identity link conflict');
+    const userId=await db.transaction(async tx=>{
+      const linked=await tx.prepare('SELECT user_id FROM firebase_accounts WHERE uid=?').get(uid);
+      if(linked)return linked.user_id;
+      const address=email||'phone-'+digest(uid)+'@firebase.invalid';
+      let account=await tx.prepare('SELECT id FROM users WHERE email=?').get(address);
+      if(account&&(!email||current?.id!==account.id))return null;
+      if(!account){
+        const display=(typeof name==='string'&&name.trim().slice(0,100))||'MovieDetect viewer';
+        account=await tx.prepare('INSERT INTO users (email,name,salt,password) VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING id')
+          .get(address,display,randomBytes(16).toString('hex'),randomBytes(64).toString('hex'));
+        if(!account)return null;
+      }
+      const row=await tx.prepare('INSERT INTO firebase_accounts (uid,user_id) VALUES (?,?) ON CONFLICT DO NOTHING RETURNING user_id').get(uid,account.id);
+      if(!row)throw linkConflict;
+      if(email)await tx.prepare('INSERT INTO account_profiles (user_id,verified_at) VALUES (?,?) ON CONFLICT (user_id) DO UPDATE SET verified_at=excluded.verified_at')
+        .run(account.id,new Date().toISOString());
+      return row.user_id;
+    }).catch(error=>{
+      if(error===linkConflict)return null;
+      throw error;
+    });
+    if(!userId)return json(res,409,{error:'Sign in to your existing MovieDetect account first, then return here to link Firebase using the same verified email.'});
+    await beginSession(req,res,userId);
+    return json(res,200,{signedIn:true});
+  }
   if (path==='/api/auth/me' && req.method==='GET') return json(res,200,{user:publicUser(await getUser(req))});
   if (path==='/api/watchlist' && req.method==='GET') {
     const user=await getUser(req);

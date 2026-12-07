@@ -147,3 +147,36 @@ uses the title's TMDB ID and accepts season and episode numbers for TV.
 The embedded player receives the domain-locked key. MovieDetect no longer
 filters in-app playback sources by viewer country. The selected country
 still controls catalog discovery and provider listings.
+
+## Firebase for MovieDetect
+
+This integration targets the existing `moviedetectai` Firebase project. Register a
+Web app in Project settings and enable Email/Password, Google, and Phone in
+Authentication. Add `moviedetect-web.onrender.com` to Authorized domains. Phone
+sign-in also requires a supported billing plan and an SMS region policy for the
+countries you serve.
+
+Set `MOVIEDETECT_FIREBASE_WEB_CONFIG` on the Render backend to the registered
+app's public SDK config as JSON. Set `MOVIEDETECT_FIREBASE_SERVICE_ACCOUNT` as
+a server-only secret or configure `GOOGLE_APPLICATION_CREDENTIALS` with a
+secret file. The backend principal needs Firebase Authentication read access
+for token revocation checks and Firestore document access.
+
+Before turning on Firebase in an existing PostgreSQL deployment, apply the
+Firebase identity-link table and role statements from `postgres.sql`. Confirm
+which Firestore database and rules are already deployed before updating them.
+The supplied `firestore.rules` is for a dedicated MovieDetect database. If
+there are other apps using Firestore, preserve their rules and ensure
+`moviedetectViewerPreferences` has no overlapping client grants.
+
+Firebase authenticates users and stores linked viewers' language, market,
+and currency. MovieDetect keeps the SQL account ID so watchlists, playback
+history, support and Stripe records remain attached to the existing account.
+Existing viewers can sign in with their MovieDetect password, reopen
+`/signin`, and use Firebase with the same verified email to link the two
+accounts. Phone-only sign-in currently creates a separate viewer account.
+
+For local development, run the Auth and Firestore emulators with
+`npx -y firebase-tools@latest emulators:start --only auth,firestore --project moviedetectai`.
+Use the local host values from `firebase.json` for
+`FIREBASE_AUTH_EMULATOR_HOST` and `FIRESTORE_EMULATOR_HOST`.

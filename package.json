@@ -11,6 +11,7 @@
     "check": "node --check server.js && node --check billing.js && node --check accounts.js && node --check admin.js"
   },
   "dependencies": {
+    "firebase-admin": "14.5.1",
     "pg": "8.23.1",
     "stripe": "23.2.0"
   }

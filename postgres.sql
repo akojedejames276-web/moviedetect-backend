@@ -35,3 +35,13 @@ CREATE TABLE IF NOT EXISTS viewer_reminders (
   user_id INTEGER NOT NULL REFERENCES users(id), event_id TEXT NOT NULL,
   PRIMARY KEY(user_id,event_id)
 );
+
+-- Firebase identity links. Apply these statements to an existing deployment before enabling Firebase.
+CREATE TABLE IF NOT EXISTS moviedetect.firebase_accounts (
+  uid TEXT PRIMARY KEY,
+  user_id INTEGER UNIQUE NOT NULL REFERENCES moviedetect.users(id)
+);
+ALTER TABLE moviedetect.firebase_accounts ENABLE ROW LEVEL SECURITY;
+GRANT SELECT,INSERT ON moviedetect.firebase_accounts TO moviedetect_app;
+DROP POLICY IF EXISTS backend_firebase_accounts ON moviedetect.firebase_accounts;
+CREATE POLICY backend_firebase_accounts ON moviedetect.firebase_accounts TO moviedetect_app USING (true) WITH CHECK (true);

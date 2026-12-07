@@ -1,3 +1,4 @@
+import { firebasePreferences } from './firebase-service.js';
 import { getUser } from './accounts.js';
 import { db } from './database.js';
 import { prices, titles } from './catalog.js';
@@ -24,7 +25,7 @@ export async function viewerApi(req,res,path,readBody,json){
   if(!user)return json(res,401,{error:'Sign in to sync your activity.'});
   if(path==='/api/viewer'&&req.method==='GET'){
     return json(res,200,{
-      preferences:(await preferences.get(user.id))||null,
+      preferences:(user.firebase_uid&&await firebasePreferences(user.firebase_uid))||(await preferences.get(user.id))||null,
       progress:await progress.all(user.id),
       reminders:(await reminders.all(user.id)).map(event=>event.id).filter(id=>!id.startsWith('title:')),
       releaseReminders:await titleReminders(user.id,{headers:req.headers})
@@ -67,6 +68,7 @@ export async function viewerApi(req,res,path,readBody,json){
     const {language,country,currency}=data;
     if(!languages.has(language)||typeof country!=='string'||!/^[A-Z]{2}$/.test(country)||typeof currency!=='string'||!Object.hasOwn(prices,currency))
       return json(res,400,{error:'Choose a supported language, market, and currency.'});
+    if(user.firebase_uid)return json(res,200,{preferences:await firebasePreferences(user.firebase_uid,{language,country,currency})});
     await writePreferences.run(user.id,language,country,currency);
     return json(res,200,{preferences:await preferences.get(user.id)});
   }
