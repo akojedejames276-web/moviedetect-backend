@@ -10,6 +10,15 @@ async function publicJson(path){
   return response.json();
 }
 
+export async function episodeIdentity(title,season,episode){
+  const imdb=await imdbIdForTitle(title);
+  if(!imdb)return null;
+  const show=await publicJson('/lookup/shows?'+new URLSearchParams({imdb}));
+  if(!Number.isSafeInteger(show?.id)||show.externals?.imdb!==imdb)return null;
+  const item=await publicJson('/shows/'+show.id+'/episodebynumber?'+new URLSearchParams({season,number:episode}));
+  return item?.season===season&&item.number===episode&&typeof item.name==='string'?{name:item.name}:null;
+}
+
 export function episodeSchedule(title){
   const cached=schedules.get(title.id);
   if(cached?.until>Date.now())return cached.promise;

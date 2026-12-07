@@ -3,6 +3,8 @@ import { commonsPlayback } from './commons-playback.js';
 import { researchQA,youtubeResearchUpload } from './research-film.js';
 import { alternateTitleStreams,findPlayback as savedPlayback } from './playback.js';
 import { tmdbIdForTitle,watchOptions } from './watch-options.js';
+import { streamingAvailabilitySources,streamingAvailabilityReady } from './streaming-availability.js';
+import { episodeIdentity } from './tvmaze.js';
 
 const nexstreamKey=process.env.MOVIEDETECT_NEXSTREAM_API_KEY?.trim();
 export const nexstreamReady=Boolean(nexstreamKey);
@@ -12,6 +14,18 @@ const videoId=/^[A-Za-z0-9_-]{11}$/;
 const channelId=/^UC[A-Za-z0-9_-]{22}$/;
 const sourceIds=new Map();
 const episodeKey=(id,season,episode)=>id+':'+season+':'+episode;
+const directEpisodes=new Map();
+const nexstreamOrigin='https://api.codespecters.com';
+for(const entry of JSON.parse(process.env.MOVIEDETECT_NEXSTREAM_TV_EMBEDS||'[]')){
+  if(!/^[a-z0-9-]{1,80}$/.test(entry?.id)||!Number.isSafeInteger(entry.season)||entry.season<0||
+    !Number.isSafeInteger(entry.episode)||entry.episode<1)continue;
+  try{
+    const url=new URL(entry.url);
+    if(url.origin!==nexstreamOrigin||url.username||url.password||!url.pathname.startsWith('/embed/'))continue;
+    url.hash='';
+    directEpisodes.set(episodeKey(entry.id,entry.season,entry.episode),url.href);
+  }catch{}
+}
 for(const source of JSON.parse(process.env.MOVIEDETECT_APPROVED_YOUTUBE||'[]')){
   if(!/^[a-z0-9-]{1,80}$/.test(source.id)||!videoId.test(source.videoId)||
      !channelId.test(source.channelId)||!Number.isInteger(source.fullDurationSeconds)||source.fullDurationSeconds<=0||
@@ -80,7 +94,7 @@ async function verifyUpload(source){
   if(video?.snippet?.channelId!==publisher||video.status?.privacyStatus!=='public'||
      video.status.embeddable!==true||video.snippet.liveBroadcastContent!=='none'||!full||
      video.contentDetails?.contentRating?.ytRating==='ytAgeRestricted')return {status:'unavailable'};
-  return {status:'verified',duration,qualityHeight:video.contentDetails?.definition==='hd'?720:0};
+  return {status:'verified',duration,region:video.contentDetails?.regionRestriction,qualityHeight:video.contentDetails?.definition==='hd'?720:0};
 }
 
 export async function researchYoutubeStatus(){
@@ -89,12 +103,15 @@ export async function researchYoutubeStatus(){
   catch{return {status:'verification-unavailable'};}
 }
 
-async function approvedYoutube(id){
+function youtubePlayableIn(region,country){
+  return (!region?.allowed||region.allowed.includes(country))&&!region?.blocked?.includes(country);
+}
+async function approvedYoutube(id,country){
   const candidates=sourceIds.get(id)||[];
   if(!youtubeKey||!candidates.length)return [];
   const checks=await Promise.allSettled(candidates.map(async source=>{
     const checked=await verifyUpload(source);
-    if(checked.status!=='verified')return null;
+    if(checked.status!=='verified'||!youtubePlayableIn(checked.region,country))return null;
     return {id,access:'free',countries:source.countries,qualityHeight:checked.qualityHeight,stream:{type:'youtube',id:source.videoId}};
   }));
   const playable=checks.flatMap(check=>check.value?[check.value]:[]);
@@ -134,7 +151,7 @@ async function searchApprovedYoutube(title,country){
     if(Math.abs(duration-title.runtime*60)>90)return null;
     const source={...candidate,fullDurationSeconds:duration};
     const checked=await verifyUpload(source);
-    return checked.status==='verified'?
+    return checked.status==='verified'&&youtubePlayableIn(checked.region,country)?
       {id:title.id,access:'free',countries:null,qualityHeight:checked.qualityHeight,stream:{type:'youtube',id:candidate.videoId}}:null;
   }));
   return matches.flatMap(match=>match.value?[match.value]:[]);
@@ -195,31 +212,46 @@ export function findPlayback(request){
   return entry.promise;
 }
 
-function nexstreamSource(kind,title,season,episode,progress){
-  const id=tmdbIdForTitle(title);
-  if(!nexstreamReady||!Number.isSafeInteger(id)||id<=0)return null;
-  const path=kind==='episode'&&title.type==='tv'?'/embed/tv/'+id+'/'+season+'/'+episode:
-    kind==='title'&&title.type!=='tv'?'/embed/movie/'+id:null;
-  if(!path)return null;
-  const url=new URL(path,'https://api.codespecters.com');
+function nexstreamSource(kind,title,season,episode){
+  if(!nexstreamReady||!title)return null;
+  const tmdb=kind==='title'&&title.type!=='tv'?tmdbIdForTitle(title):null;
+  const mapped=kind==='episode'?directEpisodes.get(episodeKey(title.id,season,episode)):null;
+  const target=mapped||(Number.isSafeInteger(tmdb)&&tmdb>0?'/embed/movie/'+tmdb:null);
+  if(!target)return null;
+  const url=new URL(target,nexstreamOrigin);
   url.searchParams.set('apikey',nexstreamKey);
-  if(progress>0)url.searchParams.set('progress',String(progress));
   return {id:title.id,access:'free',stream:{type:'nexstream',url:url.href}};
 }
 
+async function externalEpisodeOffer(title,country,season,episode){
+  if(!streamingAvailabilityReady)return false;
+  const id=tmdbIdForTitle(title);
+  if(!Number.isSafeInteger(id))return false;
+  const [identity,seasons]=await Promise.all([
+    episodeIdentity(title,season,episode),streamingAvailabilitySources('tv',id,country,{granularity:'episode'})
+  ]);
+  if(!identity)return false;
+  const matches=seasons.flatMap(group=>group.episodes).filter(item=>item.title?.trim().toLowerCase()===identity.name?.trim().toLowerCase());
+  return matches.length===1&&matches[0].sources.some(source=>source.method==='Free'||source.method==='With ads');
+}
+
+const inCountry=(item,country)=>!item.countries||item.countries.includes(country);
 async function collectPlayback({kind,id,title,country,season,episode}){
-  const nexstream=nexstreamSource(kind,title,season,episode,0);
+  const nexstream=nexstreamSource(kind,title,season,episode);
   if(kind==='episode'){
-    try{return {items:rankPlayback([...(await approvedYoutube(episodeKey(id,season,episode))),nexstream])};}
-    catch{return {items:rankPlayback([nexstream]),unavailable:true};}
+    const [approved]=await Promise.allSettled([approvedYoutube(episodeKey(id,season,episode),country)]);
+    const items=rankPlayback([...(approved.value||[]),nexstream]).filter(item=>inCountry(item,country));
+    if(items.length)return {items};
+    const [discovery]=await Promise.allSettled([externalEpisodeOffer(title,country,season,episode)]);
+    return {items,externalFree:discovery.value===true,unavailable:[approved,discovery].some(result=>result.status==='rejected')};
   }
   const [saved,approved,commons]=await Promise.allSettled([
     savedPlayback(kind,id),
-    kind==='title'?approvedYoutube(id).then(items=>items.length?items:searchApprovedYoutube(title,country)):[],
+    kind==='title'?approvedYoutube(id,country).then(items=>items.length?items:searchApprovedYoutube(title,country)):[],
     kind==='title'?commonsPlayback(id):null
   ]);
   const candidates=[saved.value,...(kind==='title'?alternateTitleStreams(id):[]),...(approved.value||[]),commons.value,nexstream]
-    .filter(item=>item&&item.stream.type!=='provider');
+    .filter(item=>item&&item.stream.type!=='provider'&&inCountry(item,country));
   const items=rankPlayback(candidates);
   let discovery;
   let discoveryFailed=false;

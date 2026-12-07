@@ -143,7 +143,12 @@ player selects playback resolution.
 
 Set `MOVIEDETECT_NEXSTREAM_API_KEY` on the backend to enable the NexStream
 movie and episode player. Use a key issued for the frontend domain. The Finder
-uses the title's TMDB ID and accepts season and episode numbers for TV.
+uses TMDB IDs for movies. TV episodes use provider-issued NexStream embed URLs
+configured as a JSON array in `MOVIEDETECT_NEXSTREAM_TV_EMBEDS`. Each entry
+contains `id` (MovieDetect catalog ID), `season`, `episode`, and `url`
+(an HTTPS URL on `api.codespecters.com` under `/embed/`). An episode without
+a mapping can still resolve to an approved full YouTube upload. Regional
+episode offers are discovery data and do not become in-app video sources.
 The embedded player receives the domain-locked key. MovieDetect no longer
 filters in-app playback sources by viewer country. The selected country
 still controls catalog discovery and provider listings.
