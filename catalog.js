@@ -1,3 +1,4 @@
+import { commonsFilm } from './commons-playback.js';
 import { researchQA,researchFilm,youtubeResearchFilm } from './research-film.js';
 import { openFilms } from './open-films.js';
 import extraShows from './show-catalog.json' with { type:'json' };
@@ -69,3 +70,5 @@ bunny.openFilm=true;
 bunny.licenseSource='https://peach.blender.org/about/';
 
 if(researchQA)titles.push(researchFilm,youtubeResearchFilm);
+
+titles.push(commonsFilm);

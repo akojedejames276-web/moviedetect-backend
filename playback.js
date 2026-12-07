@@ -1,3 +1,4 @@
+import { commonsFilm } from './commons-playback.js';
 import { researchQA,researchFilm,resolveResearchFilm } from './research-film.js';
 import { readFileSync } from 'node:fs';
 import { openFilms } from './open-films.js';
@@ -78,7 +79,7 @@ export function listEvents(now=isoNow()) {
 }
 export function hasLicensedTitles(){return library.titles.length>0;}
 export function availableTitleIds(){
-  return [...library.titles.map(item=>item.id),...(researchQA?[researchFilm.id]:[])];
+  return [...library.titles.map(item=>item.id),commonsFilm.id,...(researchQA?[researchFilm.id]:[])];
 }
 export async function findPlayback(kind,id){
   if(researchQA&&kind==='title'&&id===researchFilm.id){

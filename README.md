@@ -126,3 +126,10 @@ Approve each specific full upload before adding it. Video metadata is
 rechecked every five minutes. Restricted videos require a trusted market
 header via the existing region configuration. The browsing-country parameter
 is used for external listings only.
+
+For on-demand YouTube discovery, set `MOVIEDETECT_YOUTUBE_DISCOVERY_CHANNEL_IDS`
+to up to three comma-separated channel IDs whose complete releases MovieDetect
+is approved to embed. Results must match the catalog title, year and runtime,
+and pass the same public video, embed, and territory checks. Unmatched results
+are not playable. The Wikimedia Commons connector currently verifies the
+approved **Cosmos Laundromat** release and license.

@@ -1,3 +1,4 @@
+import { commonsFilm } from './commons-playback.js';
 import { findPlayback,finderReady,researchYoutubeStatus } from './playback-finder.js';
 import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
 import { createServer } from 'node:http';
@@ -114,7 +115,7 @@ createServer(async (req,res) => {
       const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
       const youtube=researchQA&&page===1?researchYoutubeStatus(req.headers):null;
       const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
-        if(researchQA&&title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,kind:'in-app'}];
+        if(title.id===commonsFilm.id||researchQA&&title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,kind:'in-app'}];
         const stream=resolvePlayback('title',title.id);
         if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
           const movie={id:title.id,title:title.title,year:title.year,description:title.description};
@@ -122,8 +123,7 @@ createServer(async (req,res) => {
             return [{...movie,kind:'external',provider:'official provider',url:stream.stream.url}];
           }
           const videoId=stream.stream.type==='youtube'?stream.stream.id:title.youtubeVideoId;
-          const youtubeUrl=videoId?'https://www.youtube.com/watch?v='+videoId:undefined;
-          return [{...movie,kind:'in-app',provider:youtubeUrl?'YouTube':undefined,youtubeUrl}];
+          return [{...movie,kind:'in-app',provider:videoId?'YouTube':undefined}];
         }
         if(inAppOnly)return [];
         const provider=title.freeProvider;
@@ -134,9 +134,9 @@ createServer(async (req,res) => {
         const {id,title,year}=youtubeResearchFilm;
         const videoId=youtubeResearchUpload.videoId;
         local.unshift({id,title,year,kind:'in-app',provider:'YouTube',
-          youtubeUrl:'https://www.youtube.com/watch?v='+videoId,poster:'https://i.ytimg.com/vi/'+videoId+'/hqdefault.jpg'});
+          poster:'https://i.ytimg.com/vi/'+videoId+'/hqdefault.jpg'});
       }
-      if(inAppOnly)return json(res,200,{country,movies:youtubeOnly?local.filter(movie=>movie.youtubeUrl):local,nextPage:null});
+      if(inAppOnly)return json(res,200,{country,movies:youtubeOnly?local.filter(movie=>movie.provider==='YouTube'):local,nextPage:null});
       const {items,nextPage}=await regionalFreeMovies(country,page);
       const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
       const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
@@ -189,9 +189,9 @@ createServer(async (req,res) => {
       if(limited(req,path,75))return json(res,429,{error:'Try again in a minute.'});
       const {item,offers,directory,unavailable}=await findPlayback({kind,id,title,country,season,episode,headers:req.headers});
       if(!item){
-        const error=offers?.length||directory?'Free viewing is listed with an external provider.':
+        const error=offers?.length||directory?'A free listing exists, but there is no verified in-app stream for this title.':
           unavailable?'A playback source could not be checked. Please try again.':'No verified in-app stream is available.';
-        return json(res,unavailable&&!offers?.length&&!directory?503:404,{error,offers,directory});
+        return json(res,unavailable&&!offers?.length&&!directory?503:404,{error});
       }
       if(!canViewTerritory(item,req.headers))return json(res,451,{error:'Playback is unavailable in your region.'});
       if(!await accessGranted(user,item.access))return json(res,403,{error:'This stream requires an active membership.'});

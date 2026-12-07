@@ -1,0 +1,32 @@
+const file='File:Cosmos Laundromat - First Cycle - Official Blender Foundation release.webm';
+export const commonsFilm={
+  id:'cosmos-laundromat',type:'movie',title:'Cosmos Laundromat',year:2015,
+  genre:'Animation',runtime:12,productionCountries:['NL'],poster:'catalog-placeholder',openFilm:true,
+  description:'A sheep on a remote island encounters a mysterious traveler who offers him a new life.',
+  clues:'blender gooseberry sheep laundromat cosmos first cycle victor franck animated',
+  attribution:'Blender Foundation · CC BY-SA 3.0',
+  licenseSource:'https://commons.wikimedia.org/wiki/'+encodeURIComponent(file.replaceAll(' ','_'))
+};
+
+let cached;
+export async function commonsPlayback(id){
+  if(id!==commonsFilm.id)return null;
+  if(cached?.until>Date.now())return cached.promise;
+  const entry={until:Date.now()+3600000};
+  entry.promise=(async()=>{
+    const params=new URLSearchParams({action:'query',format:'json',formatversion:'2',titles:file,prop:'imageinfo',iiprop:'url|mime|extmetadata'});
+    const response=await fetch('https://commons.wikimedia.org/w/api.php?'+params,{
+      headers:{'User-Agent':'MovieDetect/1.0 (info@moviedetect.ai)'},signal:AbortSignal.timeout(5000)
+    });
+    if(!response.ok)throw new Error('Wikimedia Commons verification unavailable');
+    const page=(await response.json()).query?.pages?.[0];
+    const image=page?.imageinfo?.[0];
+    if(page?.title!==file||image?.mime!=='video/webm'||
+      image.extmetadata?.LicenseShortName?.value!=='CC BY-SA 3.0')return null;
+    const url=new URL(image.url);
+    if(url.origin!=='https://upload.wikimedia.org'||!url.pathname.startsWith('/wikipedia/commons/'))return null;
+    return {id,access:'free',countries:null,stream:{type:'webm',url:url.origin+url.pathname}};
+  })().catch(error=>{if(cached===entry)cached=null;throw error;});
+  cached=entry;
+  return entry.promise;
+}
