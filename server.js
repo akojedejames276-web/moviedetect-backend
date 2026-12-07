@@ -1,5 +1,5 @@
-import { findPlayback,finderReady } from './playback-finder.js';
-import { researchQA,researchFilm } from './research-film.js';
+import { findPlayback,finderReady,researchYoutubeStatus } from './playback-finder.js';
+import { researchQA,researchFilm,youtubeResearchFilm } from './research-film.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash,timingSafeEqual } from 'node:crypto';
@@ -111,6 +111,7 @@ createServer(async (req,res) => {
       if(!Number.isSafeInteger(page)||page<1)return json(res,400,{error:'Choose a valid results page.'});
       const inAppOnly=url.searchParams.get('scope')==='in-app';
       const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
+      const youtube=researchQA&&page===1?researchYoutubeStatus(req.headers):null;
       const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
         if(researchQA&&title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,kind:'in-app'}];
         const stream=resolvePlayback('title',title.id);
@@ -129,6 +130,10 @@ createServer(async (req,res) => {
         return provider?.market===country?[{id:title.id,title:title.title,year:title.year,kind:'external',
           provider:provider.name,url:provider.url,method:'Free'}]:[];
       });
+      if((await youtube)?.status==='verified'){
+        const {id,title,year}=youtubeResearchFilm;
+        local.push({id,title,year,kind:'in-app'});
+      }
       if(inAppOnly)return json(res,200,{country,movies:local,nextPage:null});
       const {items,nextPage}=await regionalFreeMovies(country,page);
       const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
@@ -153,6 +158,10 @@ createServer(async (req,res) => {
       return json(res,429,{error:'Try again in a minute.'});
     if(path==='/api/viewer'||path.startsWith('/api/viewer/'))return await viewerApi(req,res,path,readBody,json);
     if(path.startsWith('/api/billing/'))return await billingApi(req,res,path,readBody,readRaw,json);
+    if(researchQA&&req.method==='GET'&&path==='/api/research/youtube-status'){
+      if(limited(req,path,15))return json(res,429,{error:'Try again in a minute.'});
+      return json(res,200,await researchYoutubeStatus(req.headers));
+    }
     if(req.method==='GET' && path==='/api/playback'){
       const kind=url.searchParams.get('kind');
       if(!['title','episode','event'].includes(kind))return json(res,400,{error:'Choose a title or event.'});

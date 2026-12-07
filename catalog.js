@@ -1,4 +1,4 @@
-import { researchQA,researchFilm } from './research-film.js';
+import { researchQA,researchFilm,youtubeResearchFilm } from './research-film.js';
 import { openFilms } from './open-films.js';
 import extraShows from './show-catalog.json' with { type:'json' };
 import { extraMovies } from './movie-catalog.js';
@@ -68,4 +68,4 @@ titles.push(...openFilms.map(({videoId,sourceUrl,license,...film})=>({
 bunny.openFilm=true;
 bunny.licenseSource='https://peach.blender.org/about/';
 
-if(researchQA)titles.push(researchFilm);
+if(researchQA)titles.push(researchFilm,youtubeResearchFilm);

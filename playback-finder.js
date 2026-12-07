@@ -1,3 +1,4 @@
+import { researchQA,youtubeResearchUpload } from './research-film.js';
 import { canViewTerritory,playbackCountry,findPlayback as savedPlayback } from './playback.js';
 import { watchOptions } from './watch-options.js';
 
@@ -17,6 +18,10 @@ for(const source of JSON.parse(process.env.MOVIEDETECT_APPROVED_YOUTUBE||'[]')){
   const list=sourceIds.get(key)||[];
   list.push(source);
   sourceIds.set(key,list);
+}
+if(researchQA){
+  const list=sourceIds.get(youtubeResearchUpload.id)||[];
+  sourceIds.set(youtubeResearchUpload.id,[...list,youtubeResearchUpload]);
 }
 export const finderReady=Boolean(youtubeKey&&sourceIds.size);
 
@@ -43,18 +48,52 @@ function youtubeVideo(id){
   return entry.promise;
 }
 
+let researchChannel;
+async function approvedChannel(source){
+  if(!source.handle)return source.channelId;
+  if(!researchChannel){
+    const params=new URLSearchParams({forHandle:source.handle,key:youtubeKey,part:'id'});
+    researchChannel=fetch('https://www.googleapis.com/youtube/v3/channels?'+params,{signal:AbortSignal.timeout(4500)})
+      .then(async response=>{
+        if(!response.ok)throw new Error('YouTube publisher verification unavailable');
+        const {items}=await response.json();
+        const id=items?.[0]?.id;
+        if(!channelId.test(id||''))throw new Error('YouTube publisher could not be confirmed');
+        return id;
+      }).catch(error=>{researchChannel=null;throw error;});
+  }
+  return researchChannel;
+}
+
+async function verifyUpload(source,headers){
+  const [video,publisher]=await Promise.all([youtubeVideo(source.videoId),approvedChannel(source)]);
+  const duration=durationSeconds(video?.contentDetails?.duration);
+  const title=video?.snippet?.title||'';
+  const full=source.handle?/^blood\s*(?:&|and)\s*romance\b/i.test(title)&&duration>=2400:
+    Math.abs(duration-source.fullDurationSeconds)<=5;
+  if(video?.snippet?.channelId!==publisher||video.status?.privacyStatus!=='public'||
+     video.status.embeddable!==true||video.snippet.liveBroadcastContent!=='none'||!full||
+     video.contentDetails?.contentRating?.ytRating==='ytAgeRestricted')return {status:'unavailable'};
+  const {allowed,blocked}=video.contentDetails?.regionRestriction||{};
+  const market=playbackCountry(headers);
+  if((Array.isArray(allowed)||blocked?.length)&&
+     (!market||(Array.isArray(allowed)&&!allowed.includes(market))||blocked?.includes(market))){
+    return {status:'region-restricted',duration};
+  }
+  return {status:'verified',duration};
+}
+
+export async function researchYoutubeStatus(headers){
+  if(!researchQA||!youtubeKey)return {status:'not-configured'};
+  try{return await verifyUpload(youtubeResearchUpload,headers);}
+  catch{return {status:'verification-unavailable'};}
+}
+
 async function approvedYoutube(id,headers){
   const candidates=(sourceIds.get(id)||[]).filter(item=>canViewTerritory(item,headers));
   if(!youtubeKey||!candidates.length)return null;
   const checks=await Promise.allSettled(candidates.map(async source=>{
-    const video=await youtubeVideo(source.videoId);
-    if(video?.snippet?.channelId!==source.channelId||video.status?.privacyStatus!=='public'||
-       video.status.embeddable!==true||video.snippet.liveBroadcastContent!=='none'||
-       Math.abs(durationSeconds(video.contentDetails?.duration)-source.fullDurationSeconds)>5)return null;
-    const {allowed,blocked}=video.contentDetails?.regionRestriction||{};
-    const market=playbackCountry(headers);
-    if((Array.isArray(allowed)||blocked?.length)&&
-       (!market||(Array.isArray(allowed)&&!allowed.includes(market))||blocked?.includes(market)))return null;
+    if((await verifyUpload(source,headers)).status!=='verified')return null;
     return {id,access:'free',countries:source.countries,stream:{type:'youtube',id:source.videoId}};
   }));
   const playable=checks.find(check=>check.status==='fulfilled'&&check.value)?.value;

@@ -37,3 +37,15 @@ export function resolveResearchFilm(){
   current=entry;
   return entry.result;
 }
+
+
+export const youtubeResearchFilm={
+  id:'blood-and-romance',title:'Blood & Romance',year:2026,type:'movie',
+  genre:'Drama',productionCountries:['NG'],poster:'catalog-placeholder',
+  cast:'Itele Dicon, Cynthia Clarke, Toosweet Annan, Emem Ufot',
+  description:'A Nigerian film published by Prestige Filmworks.',
+  clues:'blood and romance prestige filmworks nollywood nigerian movie'
+};
+export const youtubeResearchUpload={
+  id:youtubeResearchFilm.id,videoId:'Zv0qK7VI-I0',handle:'@PrestigeFilmworksTV',countries:null
+};
