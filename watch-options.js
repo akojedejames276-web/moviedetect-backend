@@ -8,6 +8,8 @@ const identifiers={
   wednesday:119051,severance:95396,andor:83867,silo:125988,penguin:194764,fallout:106379,
   shogun:126308,arcane:94605,dark:70523,invincible:95557,'stranger-things':66732
 };
+const idsByTmdb=new Map(Object.entries(identifiers).map(([id,tmdb])=>[tmdb,id]));
+export const catalogIdForTmdb=id=>idsByTmdb.get(id);
 const tmdbToken=process.env.MOVIEDETECT_TMDB_TOKEN;
 const watchmodeKey=process.env.MOVIEDETECT_WATCHMODE_KEY;
 export const providerReady=Boolean(tmdbToken||watchmodeKey);
@@ -97,7 +99,7 @@ async function tmdbSources(type,id,country){
 
 
 export async function watchOptions(title,country,{includeLogos=true}={}){
-  const id=identifiers[title.id];
+  const id=title.tmdbId||identifiers[title.id];
   if(!providerReady||!Number.isInteger(id))return {configured:providerReady,available:false};
   const type=title.type==='tv'?'tv':'movie';
   const [tmdb,watchmode]=await Promise.allSettled([
@@ -187,7 +189,7 @@ export async function findTitlePreview(title){
   const entry={until:Date.now()+3600000};
   entry.promise=(async()=>{
     const type=title.type==='tv'?'tv':'movie';
-    let id=identifiers[title.id];
+    let id=title.tmdbId||identifiers[title.id];
     if(!id){
       const params=new URLSearchParams({query:title.title,[type==='tv'?'first_air_date_year':'year']:String(title.year)});
       const {results}=await fetchTmdb('/search/'+type+'?'+params);

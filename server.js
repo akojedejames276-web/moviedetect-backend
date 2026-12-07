@@ -1,3 +1,4 @@
+import { homeFeed,findHomeTitle,homeTitles } from './home-feed.js';
 import { commonsFilm } from './commons-playback.js';
 import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles } from './playback-finder.js';
 import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
@@ -95,6 +96,7 @@ async function titleRecommendations(title,language){
   recommendationCache.set(key,{until:Date.now()+3600000,promise});
   return promise;
 }
+const catalogTitle=async id=>titles.find(title=>title.id===id)||await findHomeTitle(id);
 createServer(async (req,res) => {
   try {
     const url = new URL(req.url,'http://localhost');
@@ -115,10 +117,10 @@ createServer(async (req,res) => {
       const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
       const youtube=researchQA&&page===1?researchYoutubeStatus(req.headers):null;
       const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
-        if(title.id===commonsFilm.id||researchQA&&title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,kind:'in-app'}];
+        if(title.id===commonsFilm.id||researchQA&&title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,kind:'in-app'}];
         const stream=resolvePlayback('title',title.id);
         if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
-          const movie={id:title.id,title:title.title,year:title.year,description:title.description};
+          const movie={id:title.id,title:title.title,year:title.year,genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,description:title.description};
           if(trial&&stream.stream.type==='provider'){
             return [{...movie,kind:'external',provider:'official provider',url:stream.stream.url}];
           }
@@ -133,7 +135,7 @@ createServer(async (req,res) => {
       if((await youtube)?.status==='verified'){
         const {id,title,year}=youtubeResearchFilm;
         const videoId=youtubeResearchUpload.videoId;
-        local.unshift({id,title,year,kind:'in-app',provider:'YouTube',videoId,
+        local.unshift({id,title,year,genre:youtubeResearchFilm.genre,productionCountries:youtubeResearchFilm.productionCountries,kind:'in-app',provider:'YouTube',videoId,
           poster:'https://i.ytimg.com/vi/'+videoId+'/hqdefault.jpg'});
       }
       const publicMovie=({videoId,...movie})=>movie;
@@ -146,6 +148,7 @@ createServer(async (req,res) => {
       const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
       return json(res,200,{country,movies:matches.map(publicMovie),nextPage});
     }
+    if(req.method==='GET'&&path==='/api/home-feed')return json(res,200,await homeFeed());
     if(req.method==='GET'&&path==='/api/regional-trending'){
       const country=url.searchParams.get('country')||'';
       if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
@@ -153,14 +156,14 @@ createServer(async (req,res) => {
       return json(res,200,{country,ids:await regionalTrending(country)});
     }
     if(req.method==='GET'&&path==='/api/title-preview'){
-      const title=titles.find(item=>item.id===url.searchParams.get('id'));
+      const title=await catalogTitle(url.searchParams.get('id'));
       if(!title)return json(res,404,{error:'Title not found.'});
       if(limited(req,path,65))return json(res,429,{error:'Try again in a minute.'});
       return json(res,200,{trailer:title.trailer||await findTitlePreview(title)});
     }
     if(req.method==='GET' && path==='/api/watch-options'){
       const country=url.searchParams.get('country')||'';
-      const title=titles.find(item=>item.id===url.searchParams.get('id'));
+      const title=await catalogTitle(url.searchParams.get('id'));
       if(!title||! /^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a title and market.'});
       if(providerReady&&limited(req,'providers',100))return json(res,429,{error:'Too many provider requests.'});
       try {return json(res,200,await watchOptions(title,country));}
@@ -182,7 +185,7 @@ createServer(async (req,res) => {
       if(limited(req,path,40))return json(res,429,{error:'Try again in a minute.'});
       const user=await getUser(req);
       const results=await Promise.all(ids.map(async id=>{
-        const title=titles.find(entry=>entry.id===id);
+        const title=await catalogTitle(id);
         if(kind==='title'&&!title)return [id,'unavailable'];
         const result=await findPlayback({kind,id,title,country,headers:req.headers,season:0,episode:0})
           .catch(()=>({items:[],unavailable:true}));
@@ -198,7 +201,7 @@ createServer(async (req,res) => {
       const user=await getUser(req);
       if(kind!=='event'&&!user)return json(res,401,{error:'Create a free account or sign in to watch.'});
       const id=url.searchParams.get('id');
-      const title=kind==='event'?null:titles.find(entry=>entry.id===id);
+      const title=kind==='event'?null:await catalogTitle(id);
       const season=Number(url.searchParams.get('season'));
       const episode=Number(url.searchParams.get('episode'));
       if(kind==='episode'&&(title?.type!=='tv'||!url.searchParams.has('season')||
@@ -240,7 +243,7 @@ createServer(async (req,res) => {
     if(req.method==='POST' && ['/api/auth/recover','/api/auth/signin','/api/auth/signup','/api/auth/profile','/api/auth/verification/request'].includes(path) && limited(req,path,45))return json(res,429,{error:'Too many requests. Try again shortly.'});
     if(req.method==='POST'&&path==='/api/title-feedback'&&limited(req,path,12))
       return json(res,429,{error:'Too many feedback submissions. Try again shortly.'});
-    if (path.startsWith('/api/auth/') || ['/api/watchlist','/api/contact','/api/title-feedback'].includes(path)) return await accountApi(req,res,path,readBody,json,titles);
+    if (path.startsWith('/api/auth/') || ['/api/watchlist','/api/contact','/api/title-feedback'].includes(path)) return await accountApi(req,res,path,readBody,json,[...titles,...homeTitles()]);
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
@@ -248,11 +251,11 @@ createServer(async (req,res) => {
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {
-      const title=titles.find(item=>item.id===path.split('/').at(-1));
+      const title=await catalogTitle(path.split('/').at(-1));
       return title ? json(res,200,{movie:title,source:'sample'}) : json(res,404,{error:'Title not found'});
     }
     if(req.method==='GET'&&path==='/api/title-recommendations'){
-      const title=titles.find(item=>item.id===url.searchParams.get('id'));
+      const title=await catalogTitle(url.searchParams.get('id'));
       const language=url.searchParams.get('language');
       if(!title)return json(res,404,{error:'Title not found'});
       if(limited(req,path,45))return json(res,429,{error:'Try again in a minute.'});
