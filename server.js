@@ -1,5 +1,5 @@
 import { findPlayback,finderReady,researchYoutubeStatus } from './playback-finder.js';
-import { researchQA,researchFilm,youtubeResearchFilm } from './research-film.js';
+import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash,timingSafeEqual } from 'node:crypto';
@@ -109,7 +109,8 @@ createServer(async (req,res) => {
       if(limited(req,path,65))return json(res,429,{error:'Try again in a minute.'});
       const page=Number(url.searchParams.get('page')||1);
       if(!Number.isSafeInteger(page)||page<1)return json(res,400,{error:'Choose a valid results page.'});
-      const inAppOnly=url.searchParams.get('scope')==='in-app';
+      const youtubeOnly=url.searchParams.get('scope')==='youtube';
+      const inAppOnly=url.searchParams.get('scope')==='in-app'||youtubeOnly;
       const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
       const youtube=researchQA&&page===1?researchYoutubeStatus(req.headers):null;
       const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
@@ -120,7 +121,9 @@ createServer(async (req,res) => {
           if(trial&&stream.stream.type==='provider'){
             return [{...movie,kind:'external',provider:'official provider',url:stream.stream.url}];
           }
-          return [{...movie,kind:'in-app',provider:stream.stream.type==='youtube'?'YouTube':undefined}];
+          const videoId=stream.stream.type==='youtube'?stream.stream.id:title.youtubeVideoId;
+          const youtubeUrl=videoId?'https://www.youtube.com/watch?v='+videoId:undefined;
+          return [{...movie,kind:'in-app',provider:youtubeUrl?'YouTube':undefined,youtubeUrl}];
         }
         if(inAppOnly)return [];
         const provider=title.freeProvider;
@@ -129,9 +132,11 @@ createServer(async (req,res) => {
       });
       if((await youtube)?.status==='verified'){
         const {id,title,year}=youtubeResearchFilm;
-        local.push({id,title,year,kind:'in-app'});
+        const videoId=youtubeResearchUpload.videoId;
+        local.unshift({id,title,year,kind:'in-app',provider:'YouTube',
+          youtubeUrl:'https://www.youtube.com/watch?v='+videoId,poster:'https://i.ytimg.com/vi/'+videoId+'/hqdefault.jpg'});
       }
-      if(inAppOnly)return json(res,200,{country,movies:local,nextPage:null});
+      if(inAppOnly)return json(res,200,{country,movies:youtubeOnly?local.filter(movie=>movie.youtubeUrl):local,nextPage:null});
       const {items,nextPage}=await regionalFreeMovies(country,page);
       const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
       const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
