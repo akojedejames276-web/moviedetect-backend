@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash,timingSafeEqual } from 'node:crypto';
 import { matchCatalog } from './matcher.js';
+import { adminApi,disabledPlaybackSources } from './admin.js';
 import { viewerApi } from './viewer.js';
 import { accountApi,getUser } from './accounts.js';
 import { titles, prices, plans } from './catalog.js';
@@ -102,6 +103,11 @@ createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost');
     const path=url.pathname;
     if(!permitted(req,path))return json(res,403,{error:'Use the MovieDetect frontend to access this API.'});
+    if(path.startsWith('/api/admin/')){
+      return await adminApi(req,res,url,{json,readBody,catalog:()=>[...new Map([...homeTitles(),...titles].map(item=>[item.id,item])).values()],
+        integrations:{NexStream:nexstreamReady,'Playback Finder':finderReady,OpenAI:aiReady,'Watch providers':providerReady,
+          'Email verification':Boolean(emailReady&&baseUrl),'Support email':supportReady,Stripe:stripeReady}});
+    }
     if(path==='/api/offline-matcher.js' && req.method==='GET'){
       res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Content-Length':matcherSource.length,'Cache-Control':'no-cache'});
       return res.end(matcherSource);
@@ -187,13 +193,15 @@ createServer(async (req,res) => {
       if(!/^[A-Z]{2}$/.test(country)||ids.length>8||ids.some(id=>!/^[a-z0-9-]{1,80}$/.test(id)))return json(res,400,{error:'Choose up to eight catalog titles.'});
       if(limited(req,path,40))return json(res,429,{error:'Try again in a minute.'});
       const user=await getUser(req);
+      const disabled=await disabledPlaybackSources();
       const results=await Promise.all(ids.map(async id=>{
         const title=await catalogTitle(id);
         if(kind==='title'&&!title)return [id,'unavailable'];
         const result=await findPlayback({kind,id,title,country,headers:req.headers,season:0,episode:0})
           .catch(()=>({items:[],unavailable:true}));
-        const eligible=await Promise.all(result.items.map(item=>accessGranted(user,item.access)));
-        return [id,eligible.includes(true)?'available':result.items.length?'membership':
+        const items=result.items.filter(item=>!disabled.has(item.stream.type));
+        const eligible=await Promise.all(items.map(item=>accessGranted(user,item.access)));
+        return [id,eligible.includes(true)?'available':items.length?'membership':
           result.unavailable?'retry':'unavailable'];
       }));
       return json(res,200,{titles:Object.fromEntries(results)});
@@ -215,14 +223,17 @@ createServer(async (req,res) => {
       if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
       if(kind==='title'&&!title)return json(res,404,{error:'Title not found.'});
       if(limited(req,path,75))return json(res,429,{error:'Try again in a minute.'});
-      const result=await findPlayback({kind,id,title,country,season,episode,headers:req.headers});
-      if(!result.items.length){
+      const [result,disabled]=await Promise.all([
+        findPlayback({kind,id,title,country,season,episode,headers:req.headers}),disabledPlaybackSources()
+      ]);
+      const items=result.items.filter(item=>!disabled.has(item.stream.type));
+      if(!items.length){
         const error=result.externalFree?'A free listing exists, but there is no verified in-app stream for this title.':
           result.unavailable?'A playback source could not be checked. Please try again.':'No verified in-app stream is available.';
         return json(res,result.unavailable&&!result.externalFree?503:404,{error});
       }
-      const grants=await Promise.all(result.items.map(item=>accessGranted(user,item.access)));
-      const eligible=result.items.filter((_,index)=>grants[index]);
+      const grants=await Promise.all(items.map(item=>accessGranted(user,item.access)));
+      const eligible=items.filter((_,index)=>grants[index]);
       if(!eligible.length)return json(res,403,{error:'This stream requires an active membership.'});
       const skipped=new Set((url.searchParams.get('skip')||'').split(',').slice(0,16));
       const item=eligible.find(candidate=>!skipped.has(sourceKey(candidate)));
