@@ -50,6 +50,7 @@ function loadLibrary() {
       if(!/^[a-z0-9-]{1,80}$/.test(item.id) || !categories.has(item.type) || typeof item.title!=='string' || !Number.isFinite(Date.parse(item.start)) || Date.parse(item.end)<=Date.parse(item.start) || !Number.isFinite(Date.parse(item.end))) return [];
       return [{id:item.id,type:item.type,title:item.title.slice(0,180),note:String(item.note||'').slice(0,400),
         start:new Date(item.start).toISOString(),end:new Date(item.end).toISOString(),
+        previewVideoId:allowedYoutube.test(item.previewVideoId||'')?item.previewVideoId:undefined,
         stream:source(item.stream),replay:source(item.replay),access:parseAccess(item.access,'live'),countries:territories(item.countries)}];
     }),
     titles:(config.titles||[]).flatMap(item=>{

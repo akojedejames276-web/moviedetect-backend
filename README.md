@@ -86,3 +86,11 @@ caption host must allow the frontend origin via CORS. For HLS feeds, subtitle
 tracks can also be carried by the manifest. Embedded YouTube films use the
 captions supplied by the publisher. The included Blender Open Movies use the
 official full-film embeds and display source and license credits.
+
+
+### Live event card previews
+
+Set an optional `previewVideoId` on an event in `MOVIEDETECT_STREAMS_FILE` to the
+11-character YouTube ID of an official, embeddable promo or preview. The public
+event catalog exposes this preview ID. Full event playback uses the separately
+configured stream, access rules, and territories.

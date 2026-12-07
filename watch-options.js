@@ -124,13 +124,14 @@ const noFreeMovies={items:[],nextPage:null};
 async function movieDetails(tmdbId){
   if(!tmdbToken)return {};
   try{
-    const response=await fetch('https://api.themoviedb.org/3/movie/'+tmdbId,{
+    const response=await fetch('https://api.themoviedb.org/3/movie/'+tmdbId+'?append_to_response=videos',{
       headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(2800)
     });
     if(!response.ok)return {};
-    const {poster_path:poster,release_date:releaseDate,overview}=await response.json();
+    const {poster_path:poster,release_date:releaseDate,overview,videos}=await response.json();
+    const trailer=officialTrailer(videos?.results);
     return {poster:/^\/[A-Za-z0-9]+\.(png|jpg|webp)$/.test(poster||'')?'https://image.tmdb.org/t/p/w342'+poster:null,
-      releaseDate,description:typeof overview==='string'?overview.slice(0,360):''};
+      releaseDate,trailer,description:typeof overview==='string'?overview.slice(0,360):''};
   }catch{return {};}
 }
 
@@ -165,4 +166,41 @@ export function regionalFreeMovies(country,page){
   if(freeMovieCache.size>=80)freeMovieCache.delete(freeMovieCache.keys().next().value);
   freeMovieCache.set(key,{until:Date.now()+86400000,promise});
   return promise;
+}
+
+const previewCache=new Map();
+function officialTrailer(videos){
+  return videos?.find(video=>video.site==='YouTube'&&video.type==='Trailer'&&video.official&&/^[A-Za-z0-9_-]{11}$/.test(video.key))?.key;
+}
+
+export async function findTitlePreview(title){
+  if(!tmdbToken)return null;
+  const cached=previewCache.get(title.id);
+  if(cached?.until>Date.now())return cached.promise;
+  const fetchTmdb=async path=>{
+    const result=await fetch('https://api.themoviedb.org/3'+path,{
+      headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(3000)
+    });
+    if(!result.ok)throw new Error('Trailer lookup unavailable');
+    return result.json();
+  };
+  const entry={until:Date.now()+3600000};
+  entry.promise=(async()=>{
+    const type=title.type==='tv'?'tv':'movie';
+    let id=identifiers[title.id];
+    if(!id){
+      const params=new URLSearchParams({query:title.title,[type==='tv'?'first_air_date_year':'year']:String(title.year)});
+      const {results}=await fetchTmdb('/search/'+type+'?'+params);
+      const normalized=value=>String(value||'').normalize('NFKC').trim().toLowerCase();
+      const matches=(results||[]).filter(item=>Number.isInteger(item.id)&&
+        Number((item.release_date||item.first_air_date||'').slice(0,4))===title.year&&
+        [item.name,item.title,item.original_name,item.original_title].some(name=>normalized(name)===normalized(title.title)));
+      if(matches.length!==1)return null;
+      id=matches[0].id;
+    }
+    const {results}=await fetchTmdb('/'+type+'/'+id+'/videos');
+    return officialTrailer(results)||null;
+  })().catch(()=>{entry.until=Date.now()+60000;return null;});
+  previewCache.set(title.id,entry);
+  return entry.promise;
 }

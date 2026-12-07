@@ -7,7 +7,7 @@ import { accountApi,getUser } from './accounts.js';
 import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
-import { providerReady,watchOptions,regionalFreeMovies } from './watch-options.js';
+import { providerReady,watchOptions,regionalFreeMovies,findTitlePreview } from './watch-options.js';
 import { listEvents,availableTitleIds,resolvePlayback,canViewTerritory,playbackTrial } from './playback.js';
 
 const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
@@ -131,6 +131,12 @@ createServer(async (req,res) => {
       const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
       const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
       return json(res,200,{country,movies:matches,nextPage});
+    }
+    if(req.method==='GET'&&path==='/api/title-preview'){
+      const title=titles.find(item=>item.id===url.searchParams.get('id'));
+      if(!title)return json(res,404,{error:'Title not found.'});
+      if(limited(req,path,65))return json(res,429,{error:'Try again in a minute.'});
+      return json(res,200,{trailer:title.trailer||await findTitlePreview(title)});
     }
     if(req.method==='GET' && path==='/api/watch-options'){
       const country=url.searchParams.get('country')||'';
