@@ -1,4 +1,4 @@
-import { tmdbIdForTitle } from './watch-options.js';
+import { imdbIdForTitle,tmdbIdForTitle } from './watch-options.js';
 
 const apiKey=process.env.MOVIEDETECT_OMDB_KEY;
 const tmdbToken=process.env.MOVIEDETECT_TMDB_TOKEN;
@@ -15,13 +15,8 @@ export function titleMetadata(title){
   if(cached?.until>Date.now())return cached.promise;
   const entry={until:Date.now()+86400000};
   entry.promise=(async()=>{
-    const external=await fetch('https://api.themoviedb.org/3/'+type+'/'+id+'/external_ids',{
-      headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(3500)
-    });
-    if(external.status===404)return null;
-    if(!external.ok)throw new Error('IMDb lookup unavailable');
-    const {imdb_id:imdbId}=await external.json();
-    if(!/^tt\d{7,12}$/.test(imdbId||''))return null;
+    const imdbId=await imdbIdForTitle(title);
+    if(!imdbId)return null;
     const url=new URL('https://www.omdbapi.com/');
     url.search=new URLSearchParams({i:imdbId,apikey:apiKey});
     const response=await fetch(url,{signal:AbortSignal.timeout(3500),redirect:'error'});

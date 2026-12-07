@@ -16,6 +16,31 @@ export const tmdbIdForTitle=title=>title?.tmdbId||identifiers[title?.id];
 const tmdbToken=process.env.MOVIEDETECT_TMDB_TOKEN;
 const watchmodeKey=process.env.MOVIEDETECT_WATCHMODE_KEY;
 export const providerReady=Boolean(tmdbToken||watchmodeKey||streamingAvailabilityReady);
+const imdbIds=new Map();
+export function imdbIdForTitle(title){
+  const id=tmdbIdForTitle(title);
+  if(!tmdbToken||!Number.isSafeInteger(id)||id<1)return Promise.resolve(null);
+  const type=title.type==='tv'?'tv':'movie';
+  const key=type+'/'+id;
+  const cached=imdbIds.get(key);
+  if(cached?.until>Date.now())return cached.promise;
+  const entry={until:Date.now()+86400000};
+  entry.promise=(async()=>{
+    const response=await fetch('https://api.themoviedb.org/3/'+key+'/external_ids',{
+      headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(3500)
+    });
+    if(response.status===404)return null;
+    if(!response.ok)throw new Error('IMDb lookup unavailable');
+    const {imdb_id}=await response.json();
+    return typeof imdb_id==='string'&&/^tt\d{7,12}$/.test(imdb_id)?imdb_id:null;
+  })().catch(error=>{
+    entry.until=Date.now()+60000;
+    throw error;
+  });
+  if(imdbIds.size>=500)imdbIds.delete(imdbIds.keys().next().value);
+  imdbIds.set(key,entry);
+  return entry.promise;
+}
 const watchmodeCache=new Map();
 const sourceTypes=new Map([['sub','Subscription'],['free','Free'],['ads','With ads'],['rent','Rent'],['buy','Buy'],['tve','TV subscription']]);
 let watchmodeLogoCache;

@@ -1,3 +1,4 @@
+import { episodeSchedule } from './tvmaze.js';
 import { omdbReady,titleMetadata } from './omdb.js';
 import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
 import { homeFeed,findHomeTitle,homeTitles } from './home-feed.js';
@@ -171,6 +172,12 @@ createServer(async (req,res) => {
       if(!title)return json(res,404,{error:'Title not found.'});
       if(limited(req,path,65))return json(res,429,{error:'Try again in a minute.'});
       return json(res,200,{trailer:title.trailer||await findTitlePreview(title)});
+    }
+    if(req.method==='GET'&&path==='/api/episode-schedule'){
+      if(limited(req,path,60))return json(res,429,{error:'Try again in a minute.'});
+      const title=await catalogTitle(url.searchParams.get('id'));
+      if(title?.type!=='tv')return json(res,404,{error:'TV show not found.'});
+      return json(res,200,{schedule:await episodeSchedule(title)});
     }
     if(req.method==='GET'&&path==='/api/title-metadata'){
       if(!omdbReady)return json(res,200,{metadata:null});
