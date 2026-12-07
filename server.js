@@ -117,7 +117,9 @@ createServer(async (req,res) => {
       const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
       const youtube=researchQA&&page===1?researchYoutubeStatus(req.headers):null;
       const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
-        if(title.id===commonsFilm.id||researchQA&&title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,kind:'in-app'}];
+        if(title.id===commonsFilm.id||researchQA&&title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,
+          genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,kind:'in-app',
+          provider:title.id===commonsFilm.id?'Wikimedia Commons':'Internet Archive'}];
         const stream=resolvePlayback('title',title.id);
         if(stream?.access==='free'&&canViewTerritory(stream,req.headers)&&(stream.countries===null||stream.countries.includes(country))){
           const movie={id:title.id,title:title.title,year:title.year,genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,description:title.description};
@@ -141,6 +143,7 @@ createServer(async (req,res) => {
       const publicMovie=({videoId,...movie})=>movie;
       if(inAppOnly){
         const selected=youtubeOnly?await rankYoutubeTitles(local.filter(movie=>movie.provider==='YouTube')):local;
+        if(youtubeOnly)selected.sort((a,b)=>Number(b.year===2020)-Number(a.year===2020));
         return json(res,200,{country,movies:selected.map(publicMovie),nextPage:null});
       }
       const {items,nextPage}=await regionalFreeMovies(country,page);

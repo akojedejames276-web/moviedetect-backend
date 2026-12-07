@@ -22,5 +22,9 @@ export const openFilms=[
   {id:'wing-it',title:'Wing It!',year:2023,genre:'Animation',runtime:5,productionCountries:['NL'],
     description:'A cat and a dog get swept into a chaotic adventure involving a spaceship.',
     clues:'blender spaceship cat dog cartoon open movie',videoId:'u9lj-c29dxI',
-    sourceUrl:'https://studio.blender.org/projects/wing-it/',license:'CC BY 4.0'}
+    sourceUrl:'https://studio.blender.org/projects/wing-it/',license:'CC BY 4.0'},
+  {id:'coffee-run',title:'Coffee Run',year:2020,genre:'Animation',runtime:3,productionCountries:['NL'],
+    description:'A woman rushes through memories of a past relationship in this Blender Studio short film.',
+    clues:'blender coffee run caffeine memory breakup animated short',videoId:'PVGeM40dABA',
+    sourceUrl:'https://commons.wikimedia.org/wiki/File:Coffee_Run_-_Blender_Open_Movie-full_movie.webm',license:'CC BY 4.0'}
 ];
