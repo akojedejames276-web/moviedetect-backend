@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { archivePlayback } from './archive-playback.js';
 import { commonsPlayback } from './commons-playback.js';
 import { researchQA,youtubeResearchUpload } from './research-film.js';
 import { alternateTitleStreams,configuredEpisodeStreams,verifiedProviderPages,findPlayback as savedPlayback } from './playback.js';
@@ -122,12 +123,15 @@ async function approvedYoutube(id,country){
 }
 
 const youtubeSearchCache=new Map();
-async function searchApprovedYoutube(title,country){
-  if(!youtubeKey||!discoveryChannels.length||!title||title.type==='tv')return null;
-  const ratingMetadata=Number.isInteger(title.runtime)?null:await titleMetadata(title);
-  const runtime=Number.isInteger(title.runtime)?title.runtime:
-    Number(/^(\d+) min$/.exec(ratingMetadata?.runtime||'')?.[1]);
-  if(!Number.isInteger(runtime)||runtime<=0)return null;
+async function playbackRuntime(title){
+  if(!title||title.type==='tv')return null;
+  if(Number.isInteger(title.runtime))return title.runtime;
+  const metadata=await titleMetadata(title);
+  return Number(/^(\d+) min$/.exec(metadata?.runtime||'')?.[1])||null;
+}
+
+async function searchApprovedYoutube(title,country,runtime){
+  if(!youtubeKey||!discoveryChannels.length||!runtime)return [];
   const key=title.id+':'+country;
   let result=youtubeSearchCache.get(key);
   if(!result||result.until<=Date.now()){
@@ -276,13 +280,16 @@ async function collectPlayback({kind,id,title,country,season,episode}){
     const [discovery]=await Promise.allSettled([externalEpisodeOffer(title,country,season,episode)]);
     return {items,externalFree:discovery.value===true,unavailable:[approved,discovery,vidsrc].some(result=>result.status==='rejected')};
   }
-  const [saved,approved,commons,vidsrc]=await Promise.allSettled([
+  const runtime=kind==='title'?playbackRuntime(title):Promise.resolve(null);
+  const [saved,approved,discovered,commons,archive,vidsrc]=await Promise.allSettled([
     savedPlayback(kind,id),
-    kind==='title'?approvedYoutube(id,country).then(items=>items.length?items:searchApprovedYoutube(title,country)):[],
+    kind==='title'?approvedYoutube(id,country):[],
+    runtime.then(minutes=>searchApprovedYoutube(title,country,minutes)),
     kind==='title'?commonsPlayback(id):null,
+    runtime.then(minutes=>archivePlayback(title,minutes)),
     vidsrcSource(kind,title,season,episode)
   ]);
-  const candidates=[saved.value,...(kind==='title'?alternateTitleStreams(id):[]),...(approved.value||[]),commons.value,...pages,nexstream,vidsrc.value]
+  const candidates=[saved.value,...(kind==='title'?alternateTitleStreams(id):[]),...(approved.value||[]),...(discovered.value||[]),commons.value,...(archive.value||[]),...pages,nexstream,vidsrc.value]
     .filter(item=>item&&item.stream.type!=='provider'&&inCountry(item,country)&&
       !(item.stream.type==='youtube'&&item.stream.id===title?.trailer));
   const items=rankPlayback(candidates);
@@ -293,7 +300,7 @@ async function collectPlayback({kind,id,title,country,season,episode}){
   }
   const externalFree=discovery?.sources?.some(source=>['Free','With ads'].includes(source.method))||
     discovery?.groups?.some(([method])=>['Free','With ads'].includes(method));
-  return {items,externalFree,unavailable:discoveryFailed||[saved,approved,commons,vidsrc].some(result=>result.status==='rejected')};
+  return {items,externalFree,unavailable:discoveryFailed||[saved,approved,discovered,commons,archive,vidsrc].some(result=>result.status==='rejected')};
 }
 
 export function streamWithProgress(item,progress){
