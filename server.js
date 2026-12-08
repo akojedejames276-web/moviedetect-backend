@@ -1,3 +1,4 @@
+import { humanSiteKey } from './human-verification.js';
 import { sourceRatings,rateSource } from './playback-ratings.js';
 import { episodeSchedule,tvmazePremiumStatus } from './tvmaze.js';
 import { omdbReady,titleMetadata } from './omdb.js';
@@ -12,7 +13,7 @@ import { createHash,timingSafeEqual } from 'node:crypto';
 import { matchCatalog } from './matcher.js';
 import { adminApi,disabledPlaybackSources } from './admin.js';
 import { viewerApi } from './viewer.js';
-import { accountApi,getUser } from './accounts.js';
+import { accountApi,getUser,playbackOnboarding } from './accounts.js';
 import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
@@ -245,6 +246,11 @@ createServer(async (req,res) => {
       if(!['title','episode','event'].includes(kind))return json(res,400,{error:'Choose a title or event.'});
       const user=await getUser(req);
       if((ratingRequest||kind!=='event')&&!user)return json(res,401,{error:'Create a free account or sign in to watch.'});
+      if(limited(req,path,75))return json(res,429,{error:'Try again in a minute.'});
+      if(!ratingRequest&&kind!=='event'){
+        const step=await playbackOnboarding(user);
+        if(step)return json(res,428,step);
+      }
       const id=url.searchParams.get('id');
       const title=kind==='event'?null:await catalogTitle(id);
       const season=Number(url.searchParams.get('season'));
@@ -256,7 +262,6 @@ createServer(async (req,res) => {
       const country=playbackCountry(req.headers)||url.searchParams.get('country')||'US';
       if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
       if(kind==='title'&&!title)return json(res,404,{error:'Title not found.'});
-      if(limited(req,path,75))return json(res,429,{error:'Try again in a minute.'});
       const skipped=new Set((url.searchParams.get('skip')||'').split(',').slice(0,16).filter(key=>/^[a-f0-9]{24}$/.test(key)));
       const refresh=!ratingRequest&&skipped.size>0&&url.searchParams.get('retry')==='1';
       const [result,disabled]=await Promise.all([
@@ -320,14 +325,15 @@ createServer(async (req,res) => {
         return json(res,200,{text});
       } catch{return json(res,502,{error:'Unable to transcribe the recording. Try a shorter recording or text.'});}
     }
-    if(req.method==='POST' && ['/api/auth/firebase/session','/api/auth/recover','/api/auth/signin','/api/auth/signup','/api/auth/profile','/api/auth/verification/request'].includes(path) && limited(req,path,45))return json(res,429,{error:'Too many requests. Try again shortly.'});
+    if(req.method==='POST'&&['/api/auth/signup','/api/auth/signin'].includes(path)&&limited(req,path,20))return json(res,429,{error:'Too many account attempts. Try again shortly.'});
+    if(req.method==='POST' && ['/api/auth/firebase/session','/api/auth/recover','/api/auth/profile','/api/auth/verification/request','/api/auth/playback-agreement'].includes(path) && limited(req,path,45))return json(res,429,{error:'Too many requests. Try again shortly.'});
     if(req.method==='POST'&&path==='/api/title-feedback'&&limited(req,path,12))
       return json(res,429,{error:'Too many feedback submissions. Try again shortly.'});
     if (path.startsWith('/api/auth/') || ['/api/watchlist','/api/contact','/api/title-feedback'].includes(path)) return await accountApi(req,res,path,readBody,json,[...titles,...homeTitles()]);
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,playbackTrial,researchQA,finderReady,nexstreamReady,vidsrcReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,humanSiteKey,playbackTrial,researchQA,finderReady,nexstreamReady,vidsrcReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {

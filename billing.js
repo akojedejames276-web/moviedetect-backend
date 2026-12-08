@@ -210,6 +210,7 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
     }catch{return json(res,502,{error:'The receipt is temporarily unavailable.'});}
   }
   if(path!=='/api/billing/checkout'||req.method!=='POST')return json(res,404,{error:'Not found'});
+  if(!user.verified_at)return json(res,428,{code:'EMAIL_VERIFICATION_REQUIRED',error:'Verify your email before paying for a MovieDetect membership.'});
   const {id,plan,currency,split,term=3}=await readBody(req);
   let order;
   if(typeof id==='string'){

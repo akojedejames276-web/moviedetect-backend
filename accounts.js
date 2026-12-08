@@ -1,3 +1,4 @@
+import { verifyHuman } from './human-verification.js';
 import { firebaseIdentity,webConfig } from './firebase-service.js';
 import { db } from './database.js';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
@@ -15,6 +16,16 @@ function validAvatar(value){
   return bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217;
 }
 const publicUser = row => row ? { id:row.id,name:row.name,email:row.email,saved:JSON.parse(row.saved),avatar:row.avatar||'',theme:row.theme||null,installmentReminders:Boolean(row.installment_reminders),emailVerified:Boolean(row.verified_at) } : null;
+const playbackAgreementVersion='2026-12-08';
+const requirePlaybackAgreement=!process.env.DATABASE_URL||process.env.MOVIEDETECT_REQUIRE_PLAYBACK_AGREEMENT==='1';
+export async function playbackOnboarding(user){
+  if(!user?.verified_at)return {code:'EMAIL_VERIFICATION_REQUIRED',error:'Verify your MovieDetect email to watch the full video.'};
+  if(!requirePlaybackAgreement)return null;
+  const accepted=await db.prepare('SELECT accepted_at FROM playback_agreements WHERE user_id=? AND version=?')
+    .get(user.id,playbackAgreementVersion);
+  if(!accepted)return {code:'PLAYBACK_AGREEMENT_REQUIRED',error:'Read and accept the playback agreement to continue.',version:playbackAgreementVersion};
+  return null;
+}
 export async function getUser(req) {
   const token = tokenFrom(req);
   if (!token) return null;
@@ -75,6 +86,28 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     return user ? json(res,200,{saved:JSON.parse(user.saved)}) : json(res,401,{error:'Sign in to open your account watchlist.'});
   }
   if (req.method!=='POST') return json(res,404,{error:'Not found'});
+  const humanAction=path==='/api/auth/signup'?'signup':path==='/api/auth/signin'?'signin':null;
+  let accountFields;
+  if(humanAction){
+    if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected a JSON request.'});
+    accountFields=await readBody(req);
+    try{
+      if(!await verifyHuman(accountFields.humanToken,humanAction))
+        return json(res,400,{error:'Complete the human verification and try again.'});
+    }catch{return json(res,503,{error:'Human verification is temporarily unavailable.'});}
+  }
+  if(path==='/api/auth/playback-agreement'){
+    if(!requirePlaybackAgreement)return json(res,503,{error:'Playback agreement recording is awaiting database setup.'});
+    if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected a JSON request.'});
+    const user=await getUser(req);
+    if(!user)return json(res,401,{error:'Sign in to accept the playback agreement.'});
+    if(!user.verified_at)return json(res,403,{error:'Verify your email before accepting the playback agreement.'});
+    const {version}=await readBody(req);
+    if(version!==playbackAgreementVersion)return json(res,409,{error:'The playback agreement changed. Open the title again to read the current version.'});
+    await db.prepare('INSERT INTO playback_agreements (user_id,version,accepted_at) VALUES (?,?,?) ON CONFLICT DO NOTHING')
+      .run(user.id,version,new Date().toISOString());
+    return json(res,200,{accepted:true,version});
+  }
   if(path==='/api/auth/verification/confirm'){
     const {token}=await readBody(req);
     if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))return json(res,400,{error:'Open a valid verification link.'});
@@ -197,7 +230,7 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     return json(res,201,{saved:true,delivered});
   }
   if (!['/api/auth/signup','/api/auth/signin'].includes(path)) return json(res,404,{error:'Not found'});
-  const {email,password,name}=await readBody(req);
+  const {email,password,name}=accountFields;
   if (!validEmail(email) || typeof password!=='string' || password.length>128) return json(res,400,{error:'Enter a valid email address and password.'});
   const address=email.trim().toLowerCase();
   if (path==='/api/auth/signup') {

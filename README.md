@@ -204,3 +204,5 @@ Provider pages tested for full in-app playback can be listed in the stream manif
 `providerPages` array. Each entry takes `id`, `provider`, an HTTPS `url`,
 `embedVerified: true`, optional `countries` and `access`, and numeric `season`
 and `episode` for TV. These pages open in the MovieDetect viewing panel.
+
+For existing PostgreSQL databases, apply `migrations/playback-agreement.sql` before setting `MOVIEDETECT_REQUIRE_PLAYBACK_AGREEMENT=1`. SQLite creates the agreement table at startup and enables the agreement gate. Full movie and episode requests and checkout require a verified MovieDetect email. When the agreement gate is enabled, full playback also requires an acceptance record for the current agreement version.
