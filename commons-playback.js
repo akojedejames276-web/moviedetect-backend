@@ -10,7 +10,9 @@ export const commonsFilm={
 
 const films=new Map([
   [commonsFilm.id,{file,license:'CC BY-SA 3.0',minimumDuration:720}],
-  ['coffee-run',{file:'File:Coffee Run - Blender Open Movie-full movie.webm',license:'CC BY 4.0',minimumDuration:180}]
+  ['coffee-run',{file:'File:Coffee Run - Blender Open Movie-full movie.webm',license:'CC BY 4.0',minimumDuration:180}],
+  ['tears-of-steel',{file:'File:Tears of Steel in 4k - Official Blender Foundation release.webm',
+    license:'CC BY 3.0',minimumDuration:730}]
 ]);
 const cache=new Map();
 export async function commonsPlayback(id){
