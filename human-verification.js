@@ -1,6 +1,6 @@
 const siteKey=process.env.MOVIEDETECT_TURNSTILE_SITE_KEY;
 const secret=process.env.MOVIEDETECT_TURNSTILE_SECRET_KEY;
-const hostname=process.env.MOVIEDETECT_TURNSTILE_HOSTNAME||'moviedetect-web.onrender.com';
+const hostname=process.env.MOVIEDETECT_TURNSTILE_HOSTNAME||'moviedetectai.com.ng';
 
 export const humanSiteKey=siteKey&&secret?siteKey:null;
 
