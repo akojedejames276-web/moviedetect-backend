@@ -1,6 +1,7 @@
 import { humanSiteKey } from './human-verification.js';
 import { sourceRatings,rateSource } from './playback-ratings.js';
-import { episodeSchedule,tvmazePremiumStatus } from './tvmaze.js';
+import { sportsHighlights } from './sports-highlights.js';
+import { episodeSchedule,tvmazePremiumStatus,upcomingTvmazeShows,tvmazeCatalogTitle } from './tvmaze.js';
 import { omdbReady,titleMetadata } from './omdb.js';
 import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
 import { discoverCatalog,homeFeed,findHomeTitle,homeTitles,lookupMovie,movieReference } from './home-feed.js';
@@ -102,7 +103,7 @@ async function titleRecommendations(title,language){
   recommendationCache.set(key,{until:Date.now()+3600000,promise});
   return promise;
 }
-const catalogTitle=async id=>titles.find(title=>title.id===id)||await findHomeTitle(id);
+const catalogTitle=async id=>titles.find(title=>title.id===id)||await findHomeTitle(id)||await tvmazeCatalogTitle(id);
 createServer(async (req,res) => {
   try {
     const url = new URL(req.url,'http://localhost');
@@ -167,7 +168,7 @@ createServer(async (req,res) => {
       const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
       return json(res,200,{country,movies:matches.map(publicMovie),nextPage});
     }
-    if(req.method==='GET'&&/^\/api\/movies\/tmdb-tv-\d{1,12}$/.test(path)){
+    if(req.method==='GET'&&/^\/api\/movies\/(?:tmdb-tv|tvmaze)-\d{1,12}$/.test(path)){
       if(limited(req,path,45))return json(res,429,{error:'Try again in a minute.'});
       const movie=await catalogTitle(path.split('/').at(-1));
       return movie?json(res,200,{movie}):json(res,404,{error:'Title not found.'});
@@ -176,6 +177,16 @@ createServer(async (req,res) => {
       if(limited(req,path,60))return json(res,429,{error:'Try again in a minute.'});
       try{return json(res,200,await discoverCatalog(url.searchParams));}
       catch{return json(res,503,{error:'The extended catalog is temporarily unavailable.'});}
+    }
+    if(req.method==='GET'&&path==='/api/schedule/upcoming'){
+      if(limited(req,path,60))return json(res,429,{error:'Try again in a minute.'});
+      return json(res,200,{shows:await upcomingTvmazeShows()});
+    }
+    if(req.method==='GET'&&path==='/api/events/highlights'){
+      const country=url.searchParams.get('country')||'US';
+      if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
+      if(limited(req,path,60))return json(res,429,{error:'Try again in a minute.'});
+      return json(res,200,{highlights:await sportsHighlights(country)});
     }
     if(req.method==='GET'&&path==='/api/home-feed')return json(res,200,await homeFeed());
     if(req.method==='GET'&&path==='/api/regional-trending'){

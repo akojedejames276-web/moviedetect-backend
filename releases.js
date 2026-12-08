@@ -1,3 +1,4 @@
+import { tvmazeCatalogTitle } from './tvmaze.js';
 import { db } from './database.js';
 import { titles } from './catalog.js';
 import { resolvePlayback } from './playback.js';
@@ -17,11 +18,12 @@ export async function titleReminders(userId,{checkProviders=false}={}){
   const rows=await savedKeys.all(userId);
   return Promise.all(rows.flatMap(({id})=>{
     const parsed=keyPattern.exec(id);
-    if(!parsed||!titleById.has(parsed[1]))return [];
+    if(!parsed)return [];
     const [,titleId,kind,country]=parsed;
-    const title=titleById.get(titleId);
     return [(async()=>{
-      const result={titleId,kind,country,status:'waiting'};
+      const title=titleById.get(titleId)||await tvmazeCatalogTitle(titleId);
+      if(!title)return null;
+      const result={titleId,kind,country,status:'waiting',...(titleId.startsWith('tvmaze-')?{title}: {})};
       if(kind==='release'){
         result.date=releaseReminderAvailable(title,country);
         if(result.date)result.status=result.date<=new Date().toISOString().slice(0,10)?'release-date-reached':'scheduled';
@@ -41,18 +43,19 @@ export async function titleReminders(userId,{checkProviders=false}={}){
       }
       return result;
     })()];
-  }));
+  })).then(results=>results.filter(Boolean));
 }
 
 export async function updateTitleReminder(userId,data){
   const {titleId,kind,country,saved}=data;
   const key=typeof titleId==='string'&&typeof kind==='string'&&typeof country==='string'?['title',titleId,kind,country].join(':'):'';
-  const title=titleById.get(titleId);
-  if(!title||!keyPattern.test(key)||typeof saved!=='boolean'||(saved&&kind==='release'&&!releaseReminderAvailable(title,country)))return false;
+  if(!keyPattern.test(key)||typeof saved!=='boolean')return false;
   if(!saved){
     await removeKey.run(userId,key);
     return true;
   }
+  const title=titleById.get(titleId)||await tvmazeCatalogTitle(titleId);
+  if(!title||(kind==='release'&&!releaseReminderAvailable(title,country)))return false;
   return db.transaction(async tx=>{
     await tx.prepare('UPDATE users SET id=id WHERE id=?').run(userId);
     const rows=await tx.prepare("SELECT event_id AS id FROM viewer_reminders WHERE user_id=? AND event_id LIKE 'title:%'").all(userId);

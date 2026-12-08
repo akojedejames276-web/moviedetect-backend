@@ -68,3 +68,47 @@ export async function tvmazePremiumStatus(){
     return Object.hasOwn(plans,premium)?'authenticated ('+plans[premium]+')':'unexpected validation response';
   }catch{return 'validation unavailable';}
 }
+
+let upcomingFeed;
+const posterFromShow=show=>[show.image?.original,show.image?.medium]
+  .find(url=>/^https:\/\/static\.tvmaze\.com\/uploads\/images\//.test(url||''));
+function scheduleShow(show,episode){
+  const posterUrl=posterFromShow(show);
+  if(!Number.isSafeInteger(show.id)||!show.name||!posterUrl)return null;
+  return {id:'tvmaze-'+show.id,title:show.name,type:'tv',year:Number(show.premiered?.slice(0,4))||null,
+    genre:show.genres?.[0]||'TV Series',genres:show.genres||[],posterUrl,rating:show.rating?.average||null,
+    description:String(show.summary||'').replace(/<[^>]*>/g,' ').trim().slice(0,400),
+    imdbId:/^tt\d{7,12}$/.test(show.externals?.imdb||'')?show.externals.imdb:null,
+    nextEpisode:episode?.airdate};
+}
+export function upcomingTvmazeShows(){
+  if(upcomingFeed?.until>Date.now())return upcomingFeed.promise;
+  const now=Date.now();
+  const entry={until:now+30*60000};
+  entry.promise=(async()=>{
+    const dates=Array.from({length:7},(_,day)=>new Date(now+day*86400000).toISOString().slice(0,10));
+    const feeds=await Promise.allSettled(dates.map(date=>publicJson('/schedule/web?'+new URLSearchParams({date,specials:'0'}))));
+    const episodes=feeds.flatMap(result=>Array.isArray(result.value)?result.value:[]).filter(episode=>
+      Date.parse(episode.airstamp)>now&&/^\d{4}-\d{2}-\d{2}$/.test(episode.airdate||''))
+      .sort((a,b)=>Date.parse(a.airstamp)-Date.parse(b.airstamp));
+    const shows=new Map();
+    for(const episode of episodes){
+      const show=episode._embedded?.show;
+      const title=show&&scheduleShow(show,episode);
+      if(title&&!shows.has(title.id))shows.set(title.id,title);
+      if(shows.size>=24)break;
+    }
+    if(!shows.size)entry.until=Date.now()+120000;
+    return [...shows.values()];
+  })().catch(()=>{entry.until=Date.now()+120000;return [];});
+  upcomingFeed=entry;
+  return entry.promise;
+}
+export async function tvmazeCatalogTitle(id){
+  const match=/^tvmaze-(\d{1,10})$/.exec(id||'');
+  if(!match)return null;
+  const upcoming=(await upcomingTvmazeShows()).find(show=>show.id===id);
+  if(upcoming)return upcoming;
+  const show=await publicJson('/shows/'+match[1]).catch(()=>null);
+  return show?scheduleShow(show):null;
+}
