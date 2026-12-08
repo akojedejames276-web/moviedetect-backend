@@ -1,3 +1,4 @@
+import { authorizeCatalogSync } from './catalog-sync-auth.js';
 import { indexEnabled,indexedTitle,searchIndex,syncCatalog } from './catalog-index.js';
 import { humanSiteKey } from './human-verification.js';
 import { sourceRatings,rateSource } from './playback-ratings.js';
@@ -112,10 +113,7 @@ createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost');
     const path=url.pathname;
     if(path==='/internal/catalog-sync'&&req.method==='POST'){
-      const secret=process.env.MOVIEDETECT_CATALOG_SYNC_TOKEN;
-      const authorization=req.headers.authorization;
-      if(!indexEnabled||!secret||secret.length<32||typeof authorization!=='string'||
-        !timingSafeEqual(hash(authorization),hash('Bearer '+secret)))return json(res,404,{error:'Not found'});
+      if(!indexEnabled||!await authorizeCatalogSync(req.headers.authorization))return json(res,404,{error:'Not found'});
       try{return json(res,200,await syncCatalog());}
       catch(error){
         console.warn('Catalog synchronization failed:',error.message);

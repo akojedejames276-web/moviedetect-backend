@@ -5,7 +5,8 @@ on:
     - cron: '7,17,27,37,47,57 * * * *'
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  id-token: write
 
 concurrency:
   group: moviedetect-catalog-sync
@@ -16,17 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 4
     env:
-      CATALOG_SYNC_TOKEN: ${{ secrets.MOVIEDETECT_CATALOG_SYNC_TOKEN }}
       CATALOG_SYNC_URL: https://moviedetect-api.onrender.com/internal/catalog-sync
     steps:
       - name: Refresh catalog
         shell: bash
         run: |
-          if [[ -z "$CATALOG_SYNC_TOKEN" ]]; then
-            echo "::warning::Catalog sync is awaiting the backend repository secret."
-            exit 0
-          fi
+          token=$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --get --data-urlencode "audience=urn:moviedetectai:catalog-sync" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value')
+          echo "::add-mask::$token"
           curl --fail-with-body --silent --show-error --max-time 105 \
             --retry 1 --retry-delay 5 \
-            --request POST --header "Authorization: Bearer $CATALOG_SYNC_TOKEN" \
+            --request POST --header "Authorization: Bearer $token" \
             "$CATALOG_SYNC_URL"
