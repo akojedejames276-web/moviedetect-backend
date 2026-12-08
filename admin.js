@@ -1,8 +1,10 @@
 import { db } from './database.js';
-import { getUser } from './accounts.js';
+import { changeMembershipPause } from './billing.js';
+import { getUser,playbackAgreementVersion,requirePlaybackAgreement } from './accounts.js';
 
 const adminEmails=new Set((process.env.MOVIEDETECT_ADMIN_EMAILS||'').toLowerCase().split(',').map(email=>email.trim()).filter(Boolean));
 const sourceTypes=['nexstream','vidsrc','youtube','mp4','webm','hls'];
+const agreementQueue='agreement:'+playbackAgreementVersion;
 const queues={messages:'messages',feedback:'title_feedback'};
 let initialized;
 function adminSchema(){
@@ -46,7 +48,38 @@ export async function adminApi(req,res,url,{json,readBody,catalog,integrations})
       return json(res,403,{error:'Open the dashboard to make changes.'});
     const body=await readBody(req);
     const {id,source,enabled,queue,resolved}=body||{};
-    if(view==='sessions'&&Number.isSafeInteger(id)&&id>0&&id!==Number(user.id)){
+    if(view==='membership'&&typeof id==='string'&&typeof body.paused==='boolean'){
+      const result=await changeMembershipPause(id,body.paused,{onChange:tx=>audit(tx,user.id,body.paused?'Paused membership':'Resumed membership',id)});
+      return json(res,result.status,result.membership?{saved:true}:{error:result.error});
+    }else if(view==='account-suspension'&&Number.isSafeInteger(id)&&id>0&&typeof body.suspended==='boolean'){
+      const target=await db.prepare('SELECT email FROM users WHERE id=?').get(id);
+      if(!target)return json(res,404,{error:'Viewer not found.'});
+      if(adminEmails.has(target.email.toLowerCase()))return json(res,403,{error:'Administrator accounts cannot be suspended from this dashboard.'});
+      await db.transaction(async tx=>{
+        if(body.suspended){
+          await tx.prepare("INSERT INTO admin_resolution (queue,item_id) VALUES ('account-suspension',?) ON CONFLICT DO NOTHING").run(id);
+          await tx.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
+        }else await tx.prepare("DELETE FROM admin_resolution WHERE queue='account-suspension' AND item_id=?").run(id);
+        await audit(tx,user.id,body.suspended?'Suspended account':'Restored account',id);
+      });
+    }else if(view==='agreement-review'&&Number.isSafeInteger(id)&&id>0&&typeof body.approved==='boolean'){
+      if(!requirePlaybackAgreement)return json(res,503,{error:'Agreement storage is awaiting database setup.'});
+      const reviewed=await db.transaction(async tx=>{
+        if(!await tx.prepare('SELECT user_id FROM playback_agreements WHERE user_id=? AND version=?').get(id,playbackAgreementVersion))return false;
+        if(body.approved)await tx.prepare('INSERT INTO admin_resolution (queue,item_id) VALUES (?,?) ON CONFLICT DO NOTHING').run(agreementQueue,id);
+        else await tx.prepare('DELETE FROM admin_resolution WHERE queue=? AND item_id=?').run(agreementQueue,id);
+        await audit(tx,user.id,body.approved?'Approved playback agreement':'Reopened playback agreement',id);
+        return true;
+      });
+      if(!reviewed)return json(res,404,{error:'The current agreement has not been signed.'});
+    }else if(view==='account-name'&&Number.isSafeInteger(id)&&id>0&&typeof body.name==='string'&&body.name.trim()&&body.name.trim().length<=100){
+      const changed=await db.transaction(async tx=>{
+        const row=await tx.prepare('UPDATE users SET name=? WHERE id=? RETURNING id').get(body.name.trim(),id);
+        if(row)await audit(tx,user.id,'Edited account display name',id);
+        return Boolean(row);
+      });
+      if(!changed)return json(res,404,{error:'Viewer not found.'});
+    }else if(view==='sessions'&&Number.isSafeInteger(id)&&id>0&&id!==Number(user.id)){
       await db.transaction(async tx=>{
         await tx.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
         await audit(tx,user.id,'Signed account out',id);
@@ -84,13 +117,27 @@ export async function adminApi(req,res,url,{json,readBody,catalog,integrations})
         (SELECT COUNT(*) FROM title_feedback WHERE NOT EXISTS
           (SELECT 1 FROM admin_resolution WHERE queue='feedback' AND item_id=title_feedback.id)) AS pending`).get();
       const activity=await db.prepare('SELECT action,target,created FROM admin_activity ORDER BY created DESC,id DESC LIMIT 8').all();
-      return json(res,200,{name:user.name,stats,activity});
+      const proceeds=await db.prepare(`WITH amounts AS (
+        SELECT m.currency,m.sandbox,m.split,p.step,
+          CASE WHEN m.term=3 THEN m.amount*3 ELSE m.amount END AS total
+        FROM membership_payments p JOIN memberships m ON m.id=p.membership_id
+      ) SELECT currency,sandbox,COUNT(*) AS payments,
+        SUM(CASE WHEN split=0 THEN total ELSE total/3 + CASE WHEN step<total%3 THEN 1 ELSE 0 END END) AS amount
+        FROM amounts GROUP BY currency,sandbox ORDER BY sandbox,currency`).all();
+      return json(res,200,{name:user.name,stats,activity,proceeds});
     }
-    case 'accounts':
-      rows=await db.prepare(`SELECT u.id,u.name,u.email,p.verified_at FROM users u
-        LEFT JOIN account_profiles p ON p.user_id=u.id
-        WHERE LOWER(u.email) LIKE ? OR LOWER(u.name) LIKE ? ORDER BY u.id DESC LIMIT 26 OFFSET ?`).all(match,match,offset);
+    case 'accounts': {
+      const accepted=requirePlaybackAgreement?`(SELECT a.accepted_at FROM playback_agreements a WHERE a.user_id=u.id AND a.version=?)`:'NULL';
+      rows=await db.prepare(`SELECT u.id,u.name,u.email,p.verified_at,${accepted} AS agreement_at,r.item_id AS approved,
+        CASE WHEN s.item_id IS NULL THEN 0 ELSE 1 END AS suspended,
+        (SELECT COUNT(*) FROM memberships m WHERE m.user_id=u.id AND m.paid>0 AND m.sandbox=0) AS paid_orders
+        FROM users u LEFT JOIN account_profiles p ON p.user_id=u.id
+        LEFT JOIN admin_resolution r ON r.queue=? AND r.item_id=u.id
+        LEFT JOIN admin_resolution s ON s.queue='account-suspension' AND s.item_id=u.id
+        WHERE LOWER(u.email) LIKE ? OR LOWER(u.name) LIKE ? ORDER BY u.id DESC LIMIT 26 OFFSET ?`)
+        .all(...(requirePlaybackAgreement?[playbackAgreementVersion]:[]),agreementQueue,match,match,offset);
       break;
+    }
     case 'billing':
       rows=await db.prepare(`SELECT m.id,u.email,m.plan,m.currency,m.split,m.paid,m.sandbox,m.started,
         p.paused_at,(SELECT COUNT(*) FROM membership_payments WHERE membership_id=m.id) AS payments

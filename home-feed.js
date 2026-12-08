@@ -33,13 +33,28 @@ function normalize(movie){
     votes:Number(movie.vote_count)||0};
 }
 
+function normalizeShow(show){
+  if(!Number.isSafeInteger(show.id)||show.adult||!show.name||!/^\d{4}-\d{2}-\d{2}$/.test(show.first_air_date||''))return null;
+  const genres=(show.genre_ids||show.genres?.map(item=>item.id)||[]).map(id=>genreNames[id]||(id===10765?'Sci-fi':null)).filter(Boolean);
+  return {id:'tmdb-tv-'+show.id,tmdbId:show.id,title:show.name,type:'tv',year:Number(show.first_air_date.slice(0,4)),
+    premiere:show.first_air_date,genre:genres[0]||'TV series',genres,productionCountries:show.origin_country||[],
+    posterUrl:image(show.poster_path,'w342'),backdropUrl:image(show.backdrop_path,'w1280'),description:show.overview||'',
+    rating:show.vote_count?Number(Number(show.vote_average||0).toFixed(1)):null};
+}
+async function fillShelf(path,params){
+  const first=await tmdb(path,params);
+  if(first.length>=14)return first;
+  const next=await tmdb(path,{...params,page:'2'}).catch(()=>[]);
+  return [...new Map([...first,...next].map(item=>[item.id,item])).values()];
+}
+
 async function tmdb(path,params={}){
   const query=new URLSearchParams({include_adult:'false',...params});
   const response=await fetch('https://api.themoviedb.org/3'+path+'?'+query,{
     headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(4500)
   });
   if(!response.ok)return [];
-  return ((await response.json()).results||[]).map(normalize).filter(Boolean);
+  return ((await response.json()).results||[]).map(path.includes('/tv')?normalizeShow:normalize).filter(Boolean);
 }
 
 export function homeFeed(){
@@ -52,10 +67,14 @@ export function homeFeed(){
     const tomorrow=new Date(now.getTime()+86400000).toISOString().slice(0,10);
     const audience={sort_by:'vote_count.desc','primary_release_date.lte':today};
     const upcoming={'primary_release_date.gte':tomorrow,'primary_release_date.lte':monthOffset(now,3)};
-    const discover=params=>tmdb('/discover/movie',params);
+    const discover=params=>fillShelf('/discover/movie',params);
     const genre=ids=>discover({...audience,with_genres:ids,'vote_average.gte':'6','vote_count.gte':'50'});
     const feeds={
-      trending:tmdb('/trending/movie/week'),
+      trending:fillShelf('/trending/movie/week',{}),
+      trendingShows:fillShelf('/trending/tv/week',{}),
+      newShows:fillShelf('/discover/tv',{sort_by:'popularity.desc','first_air_date.gte':monthOffset(now,-3),'first_air_date.lte':today}),
+      recommendedShows:fillShelf('/discover/tv',{sort_by:'vote_average.desc','vote_count.gte':'500'}),
+      sciFiShows:fillShelf('/discover/tv',{sort_by:'popularity.desc',with_genres:'10765'}),
       newReleases:discover({sort_by:'popularity.desc','primary_release_date.gte':monthOffset(now,-3),'primary_release_date.lte':today}),
       popular:discover(audience),
       top:discover({...audience,sort_by:'vote_average.desc','vote_count.gte':'500'}),
@@ -116,8 +135,63 @@ export function lookupMovie(reference){
 }
 
 export async function findHomeTitle(id){
+  const known=currentTitles.get(id);
+  if(known)return known;
+  const show=/^tmdb-tv-([1-9]\d{0,11})$/.exec(id||'');
+  if(show&&token){
+    const response=await fetch('https://api.themoviedb.org/3/tv/'+show[1],{
+      headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(4000)
+    }).catch(()=>null);
+    return response?.ok?normalizeShow(await response.json()):null;
+  }
   const match=/^tmdb-([1-9]\d{0,11})$/.exec(id||'');
   if(!match)return null;
   return currentTitles.get(id)||await lookupMovie(match[1]);
 }
 export function homeTitles(){return [...currentTitles.values()];}
+
+export async function discoverCatalog(params){
+  if(!token)return {results:[],nextPage:null};
+  const tv=params.get('type')==='tv';
+  const type=tv?'tv':'movie';
+  const page=Math.min(500,Math.max(1,parseInt(params.get('page'),10)||1));
+  const q=(params.get('q')||'').trim().slice(0,150);
+  const year=params.get('year')||'';
+  const genre=params.get('genre')||'';
+  const country=params.get('country')||'';
+  const rating=Number(params.get('rating'))||0;
+  const sort=params.get('sort')==='az'?(tv?'name.asc':'title.asc'):(tv?'first_air_date.desc':'primary_release_date.desc');
+  const genreId=tv&&genre==='Sci-fi'?'10765':Object.keys(genreNames).find(key=>genreNames[key]===genre);
+  const query=new URLSearchParams({include_adult:'false',page:String(page)});
+  if(q){
+    query.set('query',q);
+    if(/^\d{4}$/.test(year))query.set(tv?'first_air_date_year':'year',year);
+  }else{
+    query.set('sort_by',sort);
+    if(/^\d{4}$/.test(year))query.set(tv?'first_air_date_year':'primary_release_year',year);
+    if(genreId)query.set('with_genres',genreId);
+    if(/^[A-Z]{2}$/.test(country))query.set('with_origin_country',country);
+    if(rating>0&&rating<=10)query.set('vote_average.gte',String(rating));
+  }
+  const response=await fetch('https://api.themoviedb.org/3/'+(q?'search/':'discover/')+type+'?'+query,{
+    headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(5000)
+  });
+  if(!response.ok)throw new Error('TMDb catalog unavailable');
+  const data=await response.json();
+  const candidates=(data.results||[]).filter(item=>
+    (!genre||item.genre_ids?.includes(Number(genreId)))&&(!rating||item.vote_average>=rating));
+  const matching=q&&country?await Promise.all(candidates.map(async item=>{
+    if(item.origin_country?.includes(country))return item;
+    if(tv||!Number.isSafeInteger(item.id))return null;
+    const match=await fetch('https://api.themoviedb.org/3/movie/'+item.id,{
+      headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(3500)
+    }).catch(()=>null);
+    const details=match?.ok?await match.json():null;
+    return details?.origin_country?.includes(country)||details?.production_countries?.some(entry=>entry.iso_3166_1===country)?item:null;
+  })):candidates;
+  const results=matching.filter(Boolean).map(tv?normalizeShow:normalize).filter(Boolean);
+  if(q)results.sort((a,b)=>params.get('sort')==='az'?a.title.localeCompare(b.title):b.year-a.year||a.title.localeCompare(b.title));
+  for(const title of results)currentTitles.set(title.id,title);
+  while(currentTitles.size>1200)currentTitles.delete(currentTitles.keys().next().value);
+  return {results,nextPage:page<Math.min(500,data.total_pages||0)?page+1:null};
+}

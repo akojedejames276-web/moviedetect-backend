@@ -7,7 +7,9 @@ import { baseUrl, stripeReady, stripeTestMode } from './integrations.js';
 
 const stripe=stripeReady?new Stripe(process.env.STRIPE_SECRET_KEY,{timeout:12000,maxNetworkRetries:1}):null;
 const checkoutIdentifier='hosted_web_0001';
-const planKeys=['free','movies','live','all'];
+const planKeys=['free','movies','live','all','movies','all'];
+const subscriptionTiers=[{id:4,name:'Standard',usd:399,regionalIndex:1},{id:5,name:'Premium',usd:699,regionalIndex:3}];
+const billingTerms=[{months:1,discount:0},{months:3,discount:10},{months:12,discount:20}];
 const memberWithPause=`SELECT m.*,p.paused_at,
  EXISTS(SELECT 1 FROM membership_payments mp WHERE mp.membership_id=m.id AND mp.provider_id LIKE 'sandbox:%') AS simulated,
  EXISTS(SELECT 1 FROM checkout_sessions cs WHERE cs.membership_id=m.id) AS hosted
@@ -18,6 +20,8 @@ const sessionByStep=db.prepare('SELECT session_id FROM checkout_sessions WHERE m
 const saveSession=db.prepare('INSERT INTO checkout_sessions VALUES (?,?,?) ON CONFLICT(membership_id,step) DO UPDATE SET session_id=excluded.session_id');
 
 export function validPlan(plan,currency,split,term=3) {
+  if(subscriptionTiers.some(tier=>tier.id===plan))return billingTerms.some(option=>option.months===term)&&
+    typeof currency==='string'&&Object.hasOwn(prices,currency)&&typeof split==='boolean'&&(!split||term>1);
   if(![1,3,12].includes(term)||(term!==3&&plan!==3)||(term===1&&split))return false;
   return Number.isInteger(plan)&&plan>0&&plan<plans.length&&typeof currency==='string'&&Object.hasOwn(prices,currency)&&typeof split==='boolean';
 }
@@ -31,6 +35,12 @@ function monthAfter(value,months) {
   return date.toISOString();
 }
 function storedAmount(plan,currency,term){
+  const tier=subscriptionTiers.find(item=>item.id===plan);
+  if(tier){
+    const monthly=currency==='USD'?tier.usd:prices[currency][tier.regionalIndex];
+    const {discount}=billingTerms.find(option=>option.months===term);
+    return Math.round(monthly*(100-discount)/100*(term===3?1:term));
+  }
   if(term===12)return currency==='USD'?9999:prices[currency][plan]*10;
   return prices[currency][plan];
 }
@@ -38,6 +48,8 @@ export const premiumPrices=Object.fromEntries(Object.keys(prices).map(currency=>
   currency,{monthly:storedAmount(3,currency,1),yearly:storedAmount(3,currency,12)}
 ]));
 function membershipName(plan,term){
+  const tier=subscriptionTiers.find(item=>item.id===plan);
+  if(tier)return tier.name;
   return term===1?'Premium Monthly':term===12?'Premium Yearly':plans[plan];
 }
 function totalAmount({amount,term}){return term===3?amount*3:amount;}
@@ -46,6 +58,11 @@ function stepAmount(order,step){
   if(!order.split)return total;
   return Math.floor(total/3)+(step<total%3?1:0);
 }
+export const subscriptionPrices=Object.fromEntries(Object.keys(prices).map(currency=>[currency,
+  subscriptionTiers.map(tier=>({id:tier.id,name:tier.name,terms:billingTerms.map(({months,discount})=>({
+    months,discount,total:totalAmount({term:months,amount:storedAmount(tier.id,currency,months)})
+  }))}))
+]));
 export function getQuote(plan,currency,split,term=3,started=new Date().toISOString()){
   const order={amount:storedAmount(plan,currency,term),term,split};
   const interval=split?term/3:term;
@@ -71,6 +88,17 @@ function describe(order,now=new Date().toISOString()){
     canPay:!paused&&nextDue!==null&&now>=nextDue&&termOpen,
     amountDue:nextDue?stepAmount(order,order.paid):0
   };
+}
+export async function changeMembershipPause(id,paused,{ownerId=null,onChange}={}){
+  return db.transaction(async tx=>{
+    const order=await tx.prepare(memberWithPause+' WHERE m.id=?').get(id);
+    if(!order||(ownerId!==null&&Number(order.user_id)!==Number(ownerId)))return {status:404,error:'Membership not found.'};
+    if(!describe(order).canPause)return {status:409,error:'This membership has ended or has no paid access.'};
+    if(paused)await tx.prepare('INSERT INTO membership_pauses VALUES (?,?) ON CONFLICT DO NOTHING').run(id,new Date().toISOString());
+    else await tx.prepare('DELETE FROM membership_pauses WHERE membership_id=?').run(id);
+    if(onChange)await onChange(tx);
+    return {status:200,membership:describe(await tx.prepare(memberWithPause+' WHERE m.id=?').get(id))};
+  });
 }
 export async function accessGranted(user,required){
   if(required==='free') return true;
@@ -165,12 +193,8 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
   if(path==='/api/billing/pause'&&req.method==='POST'){
     const {id,paused}=await readBody(req);
     if(typeof id!=='string'||typeof paused!=='boolean')return json(res,400,{error:'Choose a membership and pause or resume.'});
-    const order=await memberById.get(id);
-    if(!order||order.user_id!==user.id)return json(res,404,{error:'Membership not found.'});
-    if(!describe(order).canPause)return json(res,409,{error:'This membership has ended or has no paid access.'});
-    if(paused)await db.prepare('INSERT INTO membership_pauses VALUES (?,?) ON CONFLICT DO NOTHING').run(id,new Date().toISOString());
-    else await db.prepare('DELETE FROM membership_pauses WHERE membership_id=?').run(id);
-    return json(res,200,{membership:describe(await memberById.get(id))});
+    const {status,...result}=await changeMembershipPause(id,paused,{ownerId:user.id});
+    return json(res,status,result);
   }
   if(path==='/api/billing/payment-method'&&req.method==='POST'){
     if(!stripeReady)return json(res,503,{error:'Stripe payment settings are not available yet.'});

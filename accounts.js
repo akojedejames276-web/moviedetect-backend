@@ -16,8 +16,8 @@ function validAvatar(value){
   return bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217;
 }
 const publicUser = row => row ? { id:row.id,name:row.name,email:row.email,saved:JSON.parse(row.saved),avatar:row.avatar||'',theme:row.theme||null,installmentReminders:Boolean(row.installment_reminders),emailVerified:Boolean(row.verified_at) } : null;
-const playbackAgreementVersion='2026-12-08';
-const requirePlaybackAgreement=!process.env.DATABASE_URL||process.env.MOVIEDETECT_REQUIRE_PLAYBACK_AGREEMENT==='1';
+export const playbackAgreementVersion='2026-12-08';
+export const requirePlaybackAgreement=!process.env.DATABASE_URL||process.env.MOVIEDETECT_REQUIRE_PLAYBACK_AGREEMENT==='1';
 export async function playbackOnboarding(user){
   if(!user?.verified_at)return {code:'EMAIL_VERIFICATION_REQUIRED',error:'Verify your MovieDetect email to watch the full video.'};
   if(!requirePlaybackAgreement)return null;
@@ -26,6 +26,10 @@ export async function playbackOnboarding(user){
   if(!accepted)return {code:'PLAYBACK_AGREEMENT_REQUIRED',error:'Read and accept the playback agreement to continue.',version:playbackAgreementVersion};
   return null;
 }
+const accountControls=Boolean(process.env.MOVIEDETECT_ADMIN_EMAILS?.trim());
+async function isSuspended(id){
+  return accountControls&&Boolean(await db.prepare("SELECT item_id FROM admin_resolution WHERE queue='account-suspension' AND item_id=?").get(id));
+}
 export async function getUser(req) {
   const token = tokenFrom(req);
   if (!token) return null;
@@ -33,7 +37,9 @@ export async function getUser(req) {
   const firebaseFields=webConfig?',f.uid AS firebase_uid':'';
   return (await db.prepare('SELECT users.*,avatar,theme,installment_reminders,verified_at'+firebaseFields+
     ' FROM sessions JOIN users ON users.id=sessions.user_id LEFT JOIN account_profiles ON account_profiles.user_id=users.id'+firebaseJoin+
-    ' WHERE sessions.token=? AND expires>?').get(digest(token),Date.now())) || null;
+    ' WHERE sessions.token=? AND expires>?'+(accountControls?
+      " AND NOT EXISTS (SELECT 1 FROM admin_resolution WHERE queue='account-suspension' AND item_id=users.id)":''))
+    .get(digest(token),Date.now())) || null;
 }
 const cookie = (value,age,req) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${req.headers['x-forwarded-proto']==='https'?' ; Secure':''}`;
 async function beginSession(req,res,id) {
@@ -77,6 +83,7 @@ export async function accountApi(req,res,path,readBody,json,titles) {
       throw error;
     });
     if(!userId)return json(res,409,{error:'Sign in to your existing MovieDetect account first, then return here to link Firebase using the same verified email.'});
+    if(await isSuspended(userId))return json(res,403,{error:'This MovieDetectAI account is suspended.'});
     await beginSession(req,res,userId);
     return json(res,200,{signedIn:true});
   }
@@ -245,6 +252,7 @@ export async function accountApi(req,res,path,readBody,json,titles) {
   const user=await db.prepare('SELECT users.*,avatar,theme,installment_reminders,verified_at FROM users LEFT JOIN account_profiles ON account_profiles.user_id=users.id WHERE email=?').get(address);
   const supplied=await hashPassword(password,user?.salt || 'moviedetect-placeholder-salt',64);
   if (!user || !timingSafeEqual(supplied,Buffer.from(user.password,'hex'))) return json(res,401,{error:'The email or password is incorrect.'});
+  if(await isSuspended(user.id))return json(res,403,{error:'This MovieDetectAI account is suspended.'});
   await beginSession(req,res,user.id);
   return json(res,200,{user:publicUser(user)});
 }

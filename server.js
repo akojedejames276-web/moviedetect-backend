@@ -3,7 +3,7 @@ import { sourceRatings,rateSource } from './playback-ratings.js';
 import { episodeSchedule,tvmazePremiumStatus } from './tvmaze.js';
 import { omdbReady,titleMetadata } from './omdb.js';
 import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
-import { homeFeed,findHomeTitle,homeTitles,lookupMovie,movieReference } from './home-feed.js';
+import { discoverCatalog,homeFeed,findHomeTitle,homeTitles,lookupMovie,movieReference } from './home-feed.js';
 import { commonsFilm,isCommonsTitle } from './commons-playback.js';
 import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles,nexstreamReady,vidsrcReady,streamWithProgress } from './playback-finder.js';
 import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
@@ -16,7 +16,7 @@ import { viewerApi } from './viewer.js';
 import { accountApi,getUser,playbackOnboarding } from './accounts.js';
 import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
-import { billingApi,accessGranted,getQuote,validPlan,premiumPrices } from './billing.js';
+import { billingApi,accessGranted,getQuote,validPlan,premiumPrices,subscriptionPrices } from './billing.js';
 import { tmdbIdForTitle,providerReady,watchOptions,regionalFreeMovies,findTitlePreview,regionalTrending } from './watch-options.js';
 import { listEvents,availableTitleIds,resolvePlayback,playbackTrial,playbackCountry } from './playback.js';
 
@@ -166,6 +166,16 @@ createServer(async (req,res) => {
       const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
       const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
       return json(res,200,{country,movies:matches.map(publicMovie),nextPage});
+    }
+    if(req.method==='GET'&&/^\/api\/movies\/tmdb-tv-\d{1,12}$/.test(path)){
+      if(limited(req,path,45))return json(res,429,{error:'Try again in a minute.'});
+      const movie=await catalogTitle(path.split('/').at(-1));
+      return movie?json(res,200,{movie}):json(res,404,{error:'Title not found.'});
+    }
+    if(req.method==='GET'&&path==='/api/catalog/discover'){
+      if(limited(req,path,60))return json(res,429,{error:'Try again in a minute.'});
+      try{return json(res,200,await discoverCatalog(url.searchParams));}
+      catch{return json(res,503,{error:'The extended catalog is temporarily unavailable.'});}
     }
     if(req.method==='GET'&&path==='/api/home-feed')return json(res,200,await homeFeed());
     if(req.method==='GET'&&path==='/api/regional-trending'){
@@ -347,7 +357,7 @@ createServer(async (req,res) => {
       if(limited(req,path,45))return json(res,429,{error:'Try again in a minute.'});
       return json(res,200,await titleRecommendations(title,['en','es','fr'].includes(language)?language:'en'));
     }
-    if (req.method === 'GET' && path === '/api/catalog') return json(res,200,{ titles, prices, plans, premiumPrices, playable:availableTitleIds() });
+    if (req.method === 'GET' && path === '/api/catalog') return json(res,200,{ titles, prices, plans, premiumPrices, subscriptionPrices, playable:availableTitleIds() });
     if (req.method === 'POST' && ['/api/detect','/api/search/text','/api/search/refine'].includes(path)) {
       const payload = await readBody(req);
       const clue = path.endsWith('/refine') ? [payload.query,payload.answer].filter(value=>typeof value==='string').join(' ') : payload.clue ?? payload.query;
