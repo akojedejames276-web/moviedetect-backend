@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { commonsPlayback } from './commons-playback.js';
 import { researchQA,youtubeResearchUpload } from './research-film.js';
-import { alternateTitleStreams,configuredEpisodeStreams,findPlayback as savedPlayback } from './playback.js';
+import { alternateTitleStreams,configuredEpisodeStreams,verifiedProviderPages,findPlayback as savedPlayback } from './playback.js';
 import { imdbIdForTitle,tmdbIdForTitle,watchOptions } from './watch-options.js';
 import { streamingAvailabilitySources,streamingAvailabilityReady } from './streaming-availability.js';
 import { titleMetadata } from './omdb.js';
@@ -266,11 +266,12 @@ async function externalEpisodeOffer(title,country,season,episode){
 const inCountry=(item,country)=>!item.countries||item.countries.includes(country);
 async function collectPlayback({kind,id,title,country,season,episode}){
   const nexstream=nexstreamSource(kind,title,season,episode);
+  const pages=verifiedProviderPages(kind,id,season,episode);
   if(kind==='episode'){
     const [approved,vidsrc]=await Promise.allSettled([
       approvedYoutube(episodeKey(id,season,episode),country),vidsrcSource(kind,title,season,episode)
     ]);
-    const items=rankPlayback([...configuredEpisodeStreams(id,season,episode),...(approved.value||[]),nexstream,vidsrc.value]).filter(item=>inCountry(item,country));
+    const items=rankPlayback([...configuredEpisodeStreams(id,season,episode),...(approved.value||[]),...pages,nexstream,vidsrc.value]).filter(item=>inCountry(item,country));
     if(items.length)return {items};
     const [discovery]=await Promise.allSettled([externalEpisodeOffer(title,country,season,episode)]);
     return {items,externalFree:discovery.value===true,unavailable:[approved,discovery,vidsrc].some(result=>result.status==='rejected')};
@@ -281,8 +282,9 @@ async function collectPlayback({kind,id,title,country,season,episode}){
     kind==='title'?commonsPlayback(id):null,
     vidsrcSource(kind,title,season,episode)
   ]);
-  const candidates=[saved.value,...(kind==='title'?alternateTitleStreams(id):[]),...(approved.value||[]),commons.value,nexstream,vidsrc.value]
-    .filter(item=>item&&item.stream.type!=='provider'&&inCountry(item,country));
+  const candidates=[saved.value,...(kind==='title'?alternateTitleStreams(id):[]),...(approved.value||[]),commons.value,...pages,nexstream,vidsrc.value]
+    .filter(item=>item&&item.stream.type!=='provider'&&inCountry(item,country)&&
+      !(item.stream.type==='youtube'&&item.stream.id===title?.trailer));
   const items=rankPlayback(candidates);
   let discovery;
   let discoveryFailed=false;

@@ -52,6 +52,16 @@ function loadLibrary() {
         previewVideoId:allowedYoutube.test(item.previewVideoId||'')?item.previewVideoId:undefined,
         stream:source(item.stream),replay:source(item.replay),access:parseAccess(item.access,'live'),countries:territories(item.countries)}];
     }),
+    providerPages:(config.providerPages||[]).flatMap(item=>{
+      const url=safeUrl(item?.url);
+      if(!url||item.embedVerified!==true||!/^[a-z0-9-]{1,80}$/.test(item.id)||
+        typeof item.provider!=='string'||!item.provider.trim())return [];
+      const episodic=item.season!==undefined||item.episode!==undefined;
+      if(episodic&&(!Number.isSafeInteger(item.season)||item.season<0||
+        !Number.isSafeInteger(item.episode)||item.episode<1))return [];
+      return [{id:item.id,season:item.season,episode:item.episode,access:parseAccess(item.access,'free'),
+        countries:territories(item.countries),stream:{type:'provider-page',url,provider:item.provider.trim().slice(0,50)}}];
+    }),
     episodes:(config.episodes||[]).flatMap(item=>{
       const stream=source(item.stream);
       if(!stream||stream.type==='provider'||!/^[a-z0-9-]{1,80}$/.test(item.id)||
@@ -81,6 +91,11 @@ export function listEvents(now=isoNow()) {
     ...event,status:now<event.start?'Upcoming':now<event.end?'Live Now':'Replays',
     playable:now>=event.start && Boolean(now<event.end?stream:replay)
   })).filter(event=>event.status!=='Replays'||event.playable);
+}
+export function verifiedProviderPages(kind,id,season,episode){
+  if(kind==='episode')return library.providerPages.filter(item=>item.id===id&&item.season===season&&item.episode===episode);
+  if(kind==='title')return library.providerPages.filter(item=>item.id===id&&item.season===undefined);
+  return [];
 }
 export function configuredEpisodeStreams(id,season,episode){
   return library.episodes.filter(item=>item.id===id&&item.season===season&&item.episode===episode);

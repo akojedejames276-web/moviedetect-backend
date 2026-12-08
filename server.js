@@ -289,12 +289,12 @@ createServer(async (req,res) => {
       const choices=[...active].map(([key,candidate])=>{
         const {type,url,subtitles}=candidate.stream;
         const host=url?new URL(url).hostname:'';
-        const provider=type==='nexstream'?'NexStream':type==='vidsrc'?'VidSrc':type==='youtube'?'YouTube':
+        const provider=type==='provider-page'?candidate.stream.provider:type==='nexstream'?'NexStream':type==='vidsrc'?'VidSrc':type==='youtube'?'YouTube':
           host==='upload.wikimedia.org'?'Wikimedia Commons':host==='archive.org'?'Internet Archive':
           host==='media.xiph.org'?'Xiph.org':'Direct stream';
-        return {key,provider,manualOnly:type==='nexstream',embedOnly:['nexstream','vidsrc'].includes(type),qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
+        return {key,provider,providerPage:type==='provider-page',manualOnly:type==='nexstream',embedOnly:['nexstream','vidsrc'].includes(type),qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
           rating:ratings.get(prefix+key)||null};
-      }).sort((a,b)=>Number(a.manualOnly)-Number(b.manualOnly)||Number(a.embedOnly)-Number(b.embedOnly)||(b.qualityHeight||0)-(a.qualityHeight||0)||
+      }).sort((a,b)=>Number(a.manualOnly)-Number(b.manualOnly)||Number(a.embedOnly)-Number(b.embedOnly)||Number(a.providerPage)-Number(b.providerPage)||(b.qualityHeight||0)-(a.qualityHeight||0)||
         (b.rating?.average||0)-(a.rating?.average||0)||(b.rating?.votes||0)-(a.rating?.votes||0));
       const selected=desired||choices.find(choice=>!choice.manualOnly)?.key;
       if(!selected&&choices.length)return json(res,200,{requiresSelection:true,sources:choices});

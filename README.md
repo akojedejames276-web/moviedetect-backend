@@ -199,3 +199,8 @@ or the same JSON in `MOVIEDETECT_STREAMS_JSON`. Include an `episodes` array for
 direct TV sources. Each episode entry uses the same fields as a title, plus
 numeric `season` and `episode`. The Finder checks the exact episode, territory,
 and access plan before offering the source.
+
+Provider pages tested for full in-app playback can be listed in the stream manifest's
+`providerPages` array. Each entry takes `id`, `provider`, an HTTPS `url`,
+`embedVerified: true`, optional `countries` and `access`, and numeric `season`
+and `episode` for TV. These pages open in the MovieDetect viewing panel.
