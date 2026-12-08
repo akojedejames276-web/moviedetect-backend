@@ -31,7 +31,7 @@ export async function commonsPlayback(id){
   entry.promise=(async()=>{
     const params=new URLSearchParams({action:'query',format:'json',formatversion:'2',titles:title.file,prop:'imageinfo',iiprop:'url|mime|size|extmetadata'});
     const response=await fetch('https://commons.wikimedia.org/w/api.php?'+params,{
-      headers:{'User-Agent':'MovieDetect/1.0 (info@moviedetect.ai)'},signal:AbortSignal.timeout(5000)
+      headers:{'User-Agent':'MovieDetect/1.0 (support@moviedetectai.com.ng)'},signal:AbortSignal.timeout(5000)
     });
     if(!response.ok)throw new Error('Wikimedia Commons verification unavailable');
     const page=(await response.json()).query?.pages?.[0];
