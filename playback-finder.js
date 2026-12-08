@@ -214,12 +214,12 @@ export function findPlayback(request){
   const {kind,id,country,season,episode}=request;
   const key=JSON.stringify([kind,id,country,season,episode]);
   const cached=finderCache.get(key);
-  if(cached?.until>Date.now())return cached.promise;
+  if(!request.refresh&&cached?.until>Date.now())return cached.promise;
   const entry={until:Date.now()+60000};
   entry.promise=collectPlayback(request).then(result=>{
     if(result.unavailable)entry.until=Date.now()+10000;
     return result;
-  }).catch(error=>{finderCache.delete(key);throw error;});
+  }).catch(error=>{if(finderCache.get(key)===entry)finderCache.delete(key);throw error;});
   if(finderCache.size>=300)finderCache.delete(finderCache.keys().next().value);
   finderCache.set(key,entry);
   return entry.promise;

@@ -252,8 +252,10 @@ createServer(async (req,res) => {
       if(!/^[A-Z]{2}$/.test(country))return json(res,400,{error:'Choose a viewing region.'});
       if(kind==='title'&&!title)return json(res,404,{error:'Title not found.'});
       if(limited(req,path,75))return json(res,429,{error:'Try again in a minute.'});
+      const skipped=new Set((url.searchParams.get('skip')||'').split(',').slice(0,16).filter(key=>/^[a-f0-9]{24}$/.test(key)));
+      const refresh=!ratingRequest&&skipped.size>0&&url.searchParams.get('retry')==='1';
       const [result,disabled]=await Promise.all([
-        findPlayback({kind,id,title,country,season,episode,headers:req.headers}),disabledPlaybackSources()
+        findPlayback({kind,id,title,country,season,episode,headers:req.headers,refresh}),disabledPlaybackSources()
       ]);
       const items=result.items.filter(item=>!disabled.has(item.stream.type));
       if(!items.length){
@@ -264,7 +266,6 @@ createServer(async (req,res) => {
       const grants=await Promise.all(items.map(item=>accessGranted(user,item.access)));
       const eligible=items.filter((_,index)=>grants[index]);
       if(!eligible.length)return json(res,403,{error:'This stream requires an active membership.'});
-      const skipped=new Set((url.searchParams.get('skip')||'').split(',').slice(0,16));
       const active=new Map();
       for(const candidate of eligible){
         const key=sourceKey(candidate);
@@ -291,7 +292,10 @@ createServer(async (req,res) => {
         (b.rating?.average||0)-(a.rating?.average||0)||(b.rating?.votes||0)-(a.rating?.votes||0));
       const selected=desired||choices[0]?.key;
       const item=active.get(selected);
-      if(!item)return json(res,404,{error:'No other eligible playback source is available.'});
+      if(!item)return json(res,result.unavailable?503:404,{error:result.unavailable?
+        'The Finder could not finish checking other sources. Try again.':
+        result.externalFree?'A free provider lists this title, but the Finder found no other in-app stream.':
+        'No other eligible in-app source is available for this title.'});
       const capApplies=playbackTrial&&item.access!=='free'&&!item.fullLengthQA&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
       const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
       const requestedProgress=Number(url.searchParams.get('progress'));
