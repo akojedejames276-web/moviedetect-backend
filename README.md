@@ -193,3 +193,9 @@ or `MOVIEDETECT_STREAMING_AVAILABILITY_RAPIDAPI_KEY` for a RapidAPI key. MovieDe
 merges regional offers for mapped movie and TV titles into the existing watch
 options. Provider deep links are availability information. The Finder continues
 to use verified in-app sources for playback.
+
+Hosted full-length sources may be mapped through `MOVIEDETECT_STREAMS_FILE`
+or the same JSON in `MOVIEDETECT_STREAMS_JSON`. Include an `episodes` array for
+direct TV sources. Each episode entry uses the same fields as a title, plus
+numeric `season` and `episode`. The Finder checks the exact episode, territory,
+and access plan before offering the source.

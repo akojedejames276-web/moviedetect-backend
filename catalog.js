@@ -69,6 +69,7 @@ titles.push(...openFilms.map(({videoId,sourceUrl,license,...film})=>({
 bunny.openFilm=true;
 bunny.licenseSource='https://peach.blender.org/about/';
 
-if(researchQA)titles.push(researchFilm,youtubeResearchFilm);
+titles.push(researchFilm);
+if(researchQA)titles.push(youtubeResearchFilm);
 
 titles.push(commonsFilm);

@@ -1,5 +1,5 @@
 import { commonsFilm } from './commons-playback.js';
-import { researchQA,researchFilm,resolveResearchFilm } from './research-film.js';
+import { researchFilm,resolveResearchFilm } from './research-film.js';
 import { readFileSync } from 'node:fs';
 import { openFilms } from './open-films.js';
 
@@ -42,8 +42,8 @@ function source(value) {
   return null;
 }
 function loadLibrary() {
-  if(!process.env.MOVIEDETECT_STREAMS_FILE) return {events:[],titles:[]};
-  const config=JSON.parse(readFileSync(process.env.MOVIEDETECT_STREAMS_FILE,'utf8'));
+  const file=process.env.MOVIEDETECT_STREAMS_FILE;
+  const config=JSON.parse(process.env.MOVIEDETECT_STREAMS_JSON||(file?readFileSync(file,'utf8'):'{}'));
   return {
     events:(config.events||[]).flatMap(item=>{
       if(!/^[a-z0-9-]{1,80}$/.test(item.id) || !categories.has(item.type) || typeof item.title!=='string' || !Number.isFinite(Date.parse(item.start)) || Date.parse(item.end)<=Date.parse(item.start) || !Number.isFinite(Date.parse(item.end))) return [];
@@ -51,6 +51,13 @@ function loadLibrary() {
         start:new Date(item.start).toISOString(),end:new Date(item.end).toISOString(),
         previewVideoId:allowedYoutube.test(item.previewVideoId||'')?item.previewVideoId:undefined,
         stream:source(item.stream),replay:source(item.replay),access:parseAccess(item.access,'live'),countries:territories(item.countries)}];
+    }),
+    episodes:(config.episodes||[]).flatMap(item=>{
+      const stream=source(item.stream);
+      if(!stream||stream.type==='provider'||!/^[a-z0-9-]{1,80}$/.test(item.id)||
+        !Number.isSafeInteger(item.season)||item.season<0||!Number.isSafeInteger(item.episode)||item.episode<1)return [];
+      return [{id:item.id,season:item.season,episode:item.episode,stream,qualityHeight:qualityHeight(item.qualityHeight),
+        access:parseAccess(item.access,'movies'),countries:territories(item.countries)}];
     }),
     titles:(config.titles||[]).flatMap(item=>{
       const stream=source(item.stream);
@@ -75,13 +82,16 @@ export function listEvents(now=isoNow()) {
     playable:now>=event.start && Boolean(now<event.end?stream:replay)
   })).filter(event=>event.status!=='Replays'||event.playable);
 }
+export function configuredEpisodeStreams(id,season,episode){
+  return library.episodes.filter(item=>item.id===id&&item.season===season&&item.episode===episode);
+}
 export function alternateTitleStreams(id){return library.titles.filter(item=>item.id===id).slice(1);}
 export function hasLicensedTitles(){return library.titles.length>0;}
 export function availableTitleIds(){
-  return [...new Set([...library.titles.map(item=>item.id),commonsFilm.id,...(researchQA?[researchFilm.id]:[])])];
+  return [...new Set([...library.titles.map(item=>item.id),commonsFilm.id,researchFilm.id])];
 }
 export async function findPlayback(kind,id){
-  if(researchQA&&kind==='title'&&id===researchFilm.id){
+  if(kind==='title'&&id===researchFilm.id){
     const stream=await resolveResearchFilm();
     return stream?{id,stream,access:'free',countries:null,qualityHeight:480,fullLengthQA:true}:null;
   }

@@ -12,8 +12,15 @@ const films=new Map([
   [commonsFilm.id,{file,license:'CC BY-SA 3.0',minimumDuration:720}],
   ['coffee-run',{file:'File:Coffee Run - Blender Open Movie-full movie.webm',license:'CC BY 4.0',minimumDuration:180}],
   ['tears-of-steel',{file:'File:Tears of Steel in 4k - Official Blender Foundation release.webm',
-    license:'CC BY 3.0',minimumDuration:730}]
+    license:'CC BY 3.0',minimumDuration:730}],
+  ['sintel',{file:'File:Sintel movie 4K.webm',license:'CC BY 3.0',minimumDuration:880}],
+  ['bunny',{file:'File:Big Buck Bunny 4K.webm',license:'CC BY 3.0',minimumDuration:600}],
+  ['spring',{file:'File:Spring - Blender Open Movie.webm',license:'CC BY 4.0',minimumDuration:450}],
+  ['elephants-dream',{file:'File:Elephants Dream (2006) 1080p24.webm',license:'CC BY 2.5',minimumDuration:650}],
+  ['wing-it',{file:'File:WING IT! - Blender Open Movie-full movie.webm',license:'CC BY 4.0',minimumDuration:230}],
+  ['charge',{file:'File:Charge - Blender Open Movie-full movie.webm',license:'CC BY 4.0',minimumDuration:255}]
 ]);
+export const isCommonsTitle=id=>films.has(id);
 const cache=new Map();
 export async function commonsPlayback(id){
   const title=films.get(id);

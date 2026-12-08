@@ -3,7 +3,7 @@ import { episodeSchedule,tvmazePremiumStatus } from './tvmaze.js';
 import { omdbReady,titleMetadata } from './omdb.js';
 import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
 import { homeFeed,findHomeTitle,homeTitles,lookupMovie,movieReference } from './home-feed.js';
-import { commonsFilm } from './commons-playback.js';
+import { commonsFilm,isCommonsTitle } from './commons-playback.js';
 import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles,nexstreamReady,vidsrcReady,streamWithProgress } from './playback-finder.js';
 import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
 import { createServer } from 'node:http';
@@ -127,7 +127,7 @@ createServer(async (req,res) => {
       const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
       const youtube=researchQA&&page===1?researchYoutubeStatus(req.headers):null;
       const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
-        if(title.id===commonsFilm.id||researchQA&&title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,
+        if(title.id===commonsFilm.id||title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,
           genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,kind:'in-app',
           provider:title.id===commonsFilm.id?'Wikimedia Commons':'Internet Archive'}];
         const stream=resolvePlayback('title',title.id);
@@ -137,7 +137,12 @@ createServer(async (req,res) => {
             return [{...movie,kind:'external',provider:'official provider',url:stream.stream.url}];
           }
           const videoId=stream.stream.type==='youtube'?stream.stream.id:title.youtubeVideoId;
-          return [{...movie,kind:'in-app',provider:videoId?'YouTube':undefined,videoId}];
+          const providers=[
+            ...(videoId?['YouTube']:[]),...(isCommonsTitle(title.id)?['Wikimedia Commons']:[]),
+            ...(title.id==='tears-of-steel'?['Xiph.org']:[]),
+            ...(stream.stream.type==='hls'||stream.stream.type==='mp4'?['Direct stream']:[])
+          ];
+          return [{...movie,kind:'in-app',provider:providers[0],providers,videoId}];
         }
         if(inAppOnly)return [];
         const provider=title.freeProvider;
@@ -287,11 +292,12 @@ createServer(async (req,res) => {
         const provider=type==='nexstream'?'NexStream':type==='vidsrc'?'VidSrc':type==='youtube'?'YouTube':
           host==='upload.wikimedia.org'?'Wikimedia Commons':host==='archive.org'?'Internet Archive':
           host==='media.xiph.org'?'Xiph.org':'Direct stream';
-        return {key,provider,embedOnly:['nexstream','vidsrc'].includes(type),qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
+        return {key,provider,manualOnly:type==='nexstream',embedOnly:['nexstream','vidsrc'].includes(type),qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
           rating:ratings.get(prefix+key)||null};
-      }).sort((a,b)=>Number(a.embedOnly)-Number(b.embedOnly)||(b.qualityHeight||0)-(a.qualityHeight||0)||
+      }).sort((a,b)=>Number(a.manualOnly)-Number(b.manualOnly)||Number(a.embedOnly)-Number(b.embedOnly)||(b.qualityHeight||0)-(a.qualityHeight||0)||
         (b.rating?.average||0)-(a.rating?.average||0)||(b.rating?.votes||0)-(a.rating?.votes||0));
-      const selected=desired||choices[0]?.key;
+      const selected=desired||choices.find(choice=>!choice.manualOnly)?.key;
+      if(!selected&&choices.length)return json(res,200,{requiresSelection:true,sources:choices});
       const item=active.get(selected);
       if(!item)return json(res,result.unavailable?503:404,{error:result.unavailable?
         'The Finder could not finish checking other sources. Try again.':
