@@ -244,7 +244,8 @@ async function vidsrcSource(kind,title,season,episode){
   const tmdb=tmdbIdForTitle(title);
   const suppliedImdb=/^tt\d{7,12}$/.test(title.imdbId||'')?title.imdbId:null;
   const imdb=suppliedImdb||(tv?await imdbIdForTitle(title).catch(()=>null):null);
-  const id=imdb||(Number.isSafeInteger(tmdb)&&tmdb>0?String(tmdb):null);
+  const tmdbReference=Number.isSafeInteger(tmdb)&&tmdb>0?String(tmdb):null;
+  const id=movie?(tmdbReference||imdb):(imdb||tmdbReference);
   if(!id)return null;
   const path=movie?'/embed/movie/'+id:'/embed/tv/'+id+'/'+season+'/'+episode;
   return {id:title.id,access:'free',stream:{type:'vidsrc',url:'https://vidsrc.mov'+path}};
