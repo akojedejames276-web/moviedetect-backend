@@ -67,7 +67,7 @@ for(const {id,videoId} of [{id:'bunny',videoId:'YE7VzlLtp-4'},...openFilms]){
   }
 }
 library.titles.push({id:'tears-of-steel',stream:{type:'webm',url:'https://media.xiph.org/tearsofsteel/tears_of_steel_1080p.webm'},
-  access:'free',countries:null,qualityHeight:1080});
+  access:'free',countries:null,qualityHeight:800});
 const isoNow=()=>new Date().toISOString();
 export function listEvents(now=isoNow()) {
   return library.events.map(({stream,replay,...event})=>({
