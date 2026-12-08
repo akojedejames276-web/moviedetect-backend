@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { commonsPlayback } from './commons-playback.js';
 import { researchQA,youtubeResearchUpload } from './research-film.js';
 import { alternateTitleStreams,findPlayback as savedPlayback } from './playback.js';
-import { tmdbIdForTitle,watchOptions } from './watch-options.js';
+import { imdbIdForTitle,tmdbIdForTitle,watchOptions } from './watch-options.js';
 import { streamingAvailabilitySources,streamingAvailabilityReady } from './streaming-availability.js';
 import { titleMetadata } from './omdb.js';
 import { episodeIdentity } from './tvmaze.js';
 
 const nexstreamKey=process.env.MOVIEDETECT_NEXSTREAM_API_KEY?.trim();
 export const nexstreamReady=Boolean(nexstreamKey);
+export const vidsrcReady=process.env.MOVIEDETECT_VIDSRC_ENABLED==='1';
 const youtubeKey=process.env.MOVIEDETECT_YOUTUBE_API_KEY;
 const verified=new Map();
 const videoId=/^[A-Za-z0-9_-]{11}$/;
@@ -44,7 +45,7 @@ if(researchQA){
 }
 const discoveryChannels=(process.env.MOVIEDETECT_YOUTUBE_DISCOVERY_CHANNEL_IDS||'').split(',').map(id=>id.trim())
   .filter(id=>channelId.test(id)).slice(0,3);
-export const finderReady=nexstreamReady||Boolean(youtubeKey&&(sourceIds.size||discoveryChannels.length));
+export const finderReady=nexstreamReady||vidsrcReady||Boolean(youtubeKey&&(sourceIds.size||discoveryChannels.length));
 
 function durationSeconds(value){
   const parts=/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(value||'');
@@ -235,6 +236,20 @@ function nexstreamSource(kind,title,season,episode){
   return {id:title.id,access:'free',stream:{type:'nexstream',url:url.href}};
 }
 
+async function vidsrcSource(kind,title,season,episode){
+  if(!vidsrcReady||!title)return null;
+  const movie=kind==='title'&&title.type!=='tv';
+  const tv=kind==='episode'&&title.type==='tv';
+  if(!movie&&!tv)return null;
+  const tmdb=tmdbIdForTitle(title);
+  const suppliedImdb=/^tt\d{7,12}$/.test(title.imdbId||'')?title.imdbId:null;
+  const imdb=suppliedImdb||(tv?await imdbIdForTitle(title).catch(()=>null):null);
+  const id=imdb||(Number.isSafeInteger(tmdb)&&tmdb>0?String(tmdb):null);
+  if(!id)return null;
+  const path=movie?'/embed/movie/'+id:'/embed/tv/'+id+'/'+season+'/'+episode;
+  return {id:title.id,access:'free',stream:{type:'vidsrc',url:'https://vidsrc.mov'+path}};
+}
+
 async function externalEpisodeOffer(title,country,season,episode){
   if(!streamingAvailabilityReady)return false;
   const id=tmdbIdForTitle(title);
@@ -251,28 +266,31 @@ const inCountry=(item,country)=>!item.countries||item.countries.includes(country
 async function collectPlayback({kind,id,title,country,season,episode}){
   const nexstream=nexstreamSource(kind,title,season,episode);
   if(kind==='episode'){
-    const [approved]=await Promise.allSettled([approvedYoutube(episodeKey(id,season,episode),country)]);
-    const items=rankPlayback([...(approved.value||[]),nexstream]).filter(item=>inCountry(item,country));
+    const [approved,vidsrc]=await Promise.allSettled([
+      approvedYoutube(episodeKey(id,season,episode),country),vidsrcSource(kind,title,season,episode)
+    ]);
+    const items=rankPlayback([...(approved.value||[]),nexstream,vidsrc.value]).filter(item=>inCountry(item,country));
     if(items.length)return {items};
     const [discovery]=await Promise.allSettled([externalEpisodeOffer(title,country,season,episode)]);
-    return {items,externalFree:discovery.value===true,unavailable:[approved,discovery].some(result=>result.status==='rejected')};
+    return {items,externalFree:discovery.value===true,unavailable:[approved,discovery,vidsrc].some(result=>result.status==='rejected')};
   }
-  const [saved,approved,commons]=await Promise.allSettled([
+  const [saved,approved,commons,vidsrc]=await Promise.allSettled([
     savedPlayback(kind,id),
     kind==='title'?approvedYoutube(id,country).then(items=>items.length?items:searchApprovedYoutube(title,country)):[],
-    kind==='title'?commonsPlayback(id):null
+    kind==='title'?commonsPlayback(id):null,
+    vidsrcSource(kind,title,season,episode)
   ]);
-  const candidates=[saved.value,...(kind==='title'?alternateTitleStreams(id):[]),...(approved.value||[]),commons.value,nexstream]
+  const candidates=[saved.value,...(kind==='title'?alternateTitleStreams(id):[]),...(approved.value||[]),commons.value,nexstream,vidsrc.value]
     .filter(item=>item&&item.stream.type!=='provider'&&inCountry(item,country));
   const items=rankPlayback(candidates);
   let discovery;
   let discoveryFailed=false;
-  if(title&&(!items.length||items.every(item=>item.stream.type==='nexstream'))){
+  if(title&&(!items.length||items.every(item=>['nexstream','vidsrc'].includes(item.stream.type)))){
     try{discovery=await watchOptions(title,country,{includeLogos:false});}catch{discoveryFailed=true;}
   }
   const externalFree=discovery?.sources?.some(source=>['Free','With ads'].includes(source.method))||
     discovery?.groups?.some(([method])=>['Free','With ads'].includes(method));
-  return {items,externalFree,unavailable:discoveryFailed||[saved,approved,commons].some(result=>result.status==='rejected')};
+  return {items,externalFree,unavailable:discoveryFailed||[saved,approved,commons,vidsrc].some(result=>result.status==='rejected')};
 }
 
 export function streamWithProgress(item,progress){

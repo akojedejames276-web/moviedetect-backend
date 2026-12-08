@@ -2,9 +2,9 @@ import { sourceRatings,rateSource } from './playback-ratings.js';
 import { episodeSchedule,tvmazePremiumStatus } from './tvmaze.js';
 import { omdbReady,titleMetadata } from './omdb.js';
 import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
-import { homeFeed,findHomeTitle,homeTitles } from './home-feed.js';
+import { homeFeed,findHomeTitle,homeTitles,lookupMovie,movieReference } from './home-feed.js';
 import { commonsFilm } from './commons-playback.js';
-import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles,nexstreamReady,streamWithProgress } from './playback-finder.js';
+import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles,nexstreamReady,vidsrcReady,streamWithProgress } from './playback-finder.js';
 import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -109,7 +109,7 @@ createServer(async (req,res) => {
     if(!permitted(req,path))return json(res,403,{error:'Use the MovieDetect frontend to access this API.'});
     if(path.startsWith('/api/admin/')){
       return await adminApi(req,res,url,{json,readBody,catalog:()=>[...new Map([...homeTitles(),...titles].map(item=>[item.id,item])).values()],
-        integrations:{NexStream:nexstreamReady,'Playback Finder':finderReady,OpenAI:aiReady,'Watch providers':providerReady,
+        integrations:{NexStream:nexstreamReady,VidSrc:vidsrcReady,'Playback Finder':finderReady,OpenAI:aiReady,'Watch providers':providerReady,
           'Email verification':Boolean(emailReady&&baseUrl),'Support email':supportReady,OMDb:omdbReady,Stripe:stripeReady}});
     }
     if(path==='/api/offline-matcher.js' && req.method==='GET'){
@@ -283,11 +283,11 @@ createServer(async (req,res) => {
       const choices=[...active].map(([key,candidate])=>{
         const {type,url,subtitles}=candidate.stream;
         const host=url?new URL(url).hostname:'';
-        const provider=type==='nexstream'?'NexStream':type==='youtube'?'YouTube':
+        const provider=type==='nexstream'?'NexStream':type==='vidsrc'?'VidSrc':type==='youtube'?'YouTube':
           host==='upload.wikimedia.org'?'Wikimedia Commons':host==='archive.org'?'Internet Archive':'Direct stream';
-        return {key,provider,qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
+        return {key,provider,embedOnly:['nexstream','vidsrc'].includes(type),qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
           rating:ratings.get(prefix+key)||null};
-      }).sort((a,b)=>(b.qualityHeight||0)-(a.qualityHeight||0)||
+      }).sort((a,b)=>Number(a.embedOnly)-Number(b.embedOnly)||(b.qualityHeight||0)-(a.qualityHeight||0)||
         (b.rating?.average||0)-(a.rating?.average||0)||(b.rating?.votes||0)-(a.rating?.votes||0));
       const selected=desired||choices[0]?.key;
       const item=active.get(selected);
@@ -316,7 +316,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,playbackTrial,researchQA,finderReady,nexstreamReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,playbackTrial,researchQA,finderReady,nexstreamReady,vidsrcReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {
@@ -335,7 +335,12 @@ createServer(async (req,res) => {
       const payload = await readBody(req);
       const clue = path.endsWith('/refine') ? [payload.query,payload.answer].filter(value=>typeof value==='string').join(' ') : payload.clue ?? payload.query;
       if (typeof clue !== 'string' || !clue.trim() || clue.length > 1000) return json(res,400,{error:'Enter a clue of up to 1,000 characters.'});
-      if(aiReady && limited(req,'search',90))return json(res,429,{error:'Too many AI searches. Try again shortly.'});
+      const reference=movieReference(clue);
+      if((reference||aiReady) && limited(req,'search',90))return json(res,429,{error:'Too many AI searches. Try again shortly.'});
+      if(reference){
+        const title=await lookupMovie(reference);
+        return json(res,200,{results:title?[{...title,score:100,confidence:1,reason:'Matched the exact movie ID.'}]:[],engine:'movie-id'});
+      }
       return json(res,200,await rank(clue,payload.language));
     }
     if (req.method === 'POST' && path === '/api/quote') {

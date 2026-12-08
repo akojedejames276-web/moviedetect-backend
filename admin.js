@@ -2,7 +2,7 @@ import { db } from './database.js';
 import { getUser } from './accounts.js';
 
 const adminEmails=new Set((process.env.MOVIEDETECT_ADMIN_EMAILS||'').toLowerCase().split(',').map(email=>email.trim()).filter(Boolean));
-const sourceTypes=['nexstream','youtube','mp4','webm','hls'];
+const sourceTypes=['nexstream','vidsrc','youtube','mp4','webm','hls'];
 const queues={messages:'messages',feedback:'title_feedback'};
 let initialized;
 function adminSchema(){

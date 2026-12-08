@@ -80,9 +80,44 @@ export function homeFeed(){
   return entry.promise;
 }
 
+export function movieReference(value){
+  const input=value.trim();
+  const match=/^(?:https:\/\/vidsrc\.mov\/embed\/movie\/|(?:tmdb|imdb)[: ]+)?(tt\d{7,12}|[1-9]\d{0,11})\/?$/i.exec(input);
+  return match?.[1].toLowerCase()||null;
+}
+
+const lookupCache=new Map();
+export function lookupMovie(reference){
+  if(!token||!reference)return Promise.resolve(null);
+  const cached=lookupCache.get(reference);
+  if(cached?.until>Date.now())return cached.promise;
+  const entry={until:Date.now()+3600000};
+  entry.promise=(async()=>{
+    const imdb=reference.startsWith('tt');
+    const path=imdb?'/find/'+reference+'?external_source=imdb_id':'/movie/'+reference;
+    const response=await fetch('https://api.themoviedb.org/3'+path,{
+      headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(4000)
+    });
+    if(!response.ok){entry.until=Date.now()+60000;return null;}
+    const data=await response.json();
+    const raw=imdb?data.movie_results?.[0]:data;
+    if(!raw)return null;
+    const title=normalize({...raw,genre_ids:raw.genre_ids||raw.genres?.map(genre=>genre.id)});
+    if(!title)return null;
+    if(imdb||/^tt\d{7,12}$/.test(raw.imdb_id||''))title.imdbId=imdb?reference:raw.imdb_id;
+    if(Number.isSafeInteger(raw.runtime)&&raw.runtime>0)title.runtime=raw.runtime;
+    currentTitles.set(title.id,title);
+    if(currentTitles.size>1200)currentTitles.delete(currentTitles.keys().next().value);
+    return title;
+  })().catch(()=>{entry.until=Date.now()+60000;return null;});
+  if(lookupCache.size>=250)lookupCache.delete(lookupCache.keys().next().value);
+  lookupCache.set(reference,entry);
+  return entry.promise;
+}
+
 export async function findHomeTitle(id){
-  if(!/^tmdb-\d{1,12}$/.test(id||''))return null;
-  if(!currentTitles.has(id))await homeFeed();
-  return currentTitles.get(id)||null;
+  const match=/^tmdb-([1-9]\d{0,11})$/.exec(id||'');
+  if(!match)return null;
+  return currentTitles.get(id)||await lookupMovie(match[1]);
 }
 export function homeTitles(){return [...currentTitles.values()];}
