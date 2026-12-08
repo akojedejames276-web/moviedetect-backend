@@ -20,7 +20,7 @@ function monthOffset(date,offset){
 const image=(file,size)=>/^\/[A-Za-z0-9]+\.(jpg|png|webp)$/.test(file||'')?
   'https://image.tmdb.org/t/p/'+size+file:undefined;
 
-function normalize(movie){
+export function normalize(movie){
   if(!Number.isSafeInteger(movie.id)||movie.adult||!movie.title||!/^\d{4}-\d{2}-\d{2}$/.test(movie.release_date||''))return null;
   const localId=catalogIdForTmdb(movie.id);
   const local=titles.find(title=>title.id===localId);
@@ -30,10 +30,10 @@ function normalize(movie){
     genre:genres[0]||local?.genre||'Film',genres:genres.length?genres:local?.genres||['Film'],
     posterUrl:image(movie.poster_path,'w342')||local?.posterUrl,backdropUrl:image(movie.backdrop_path,'w1280'),
     description:movie.overview||local?.description||'',rating:movie.vote_count?Number(Number(movie.vote_average||0).toFixed(1)):null,
-    votes:Number(movie.vote_count)||0};
+    votes:Number(movie.vote_count)||0,productionCountries:movie.origin_country||local?.productionCountries||[]};
 }
 
-function normalizeShow(show){
+export function normalizeShow(show){
   if(!Number.isSafeInteger(show.id)||show.adult||!show.name||!/^\d{4}-\d{2}-\d{2}$/.test(show.first_air_date||''))return null;
   const genres=(show.genre_ids||show.genres?.map(item=>item.id)||[]).map(id=>genreNames[id]||(id===10765?'Sci-fi':null)).filter(Boolean);
   return {id:'tmdb-tv-'+show.id,tmdbId:show.id,title:show.name,type:'tv',year:Number(show.first_air_date.slice(0,4)),

@@ -1,3 +1,4 @@
+import { indexedTitle } from './catalog-index.js';
 import { tvmazeCatalogTitle } from './tvmaze.js';
 import { verifyHuman } from './human-verification.js';
 import { firebaseIdentity,webConfig } from './firebase-service.js';
@@ -172,7 +173,7 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     const user=await getUser(req);
     if (!user) return json(res,401,{error:'Sign in to save this title to your account.'});
     const {titleId,saved}=await readBody(req);
-    if (typeof saved!=='boolean'||(!titles.some(title=>title.id===titleId)&&!await tvmazeCatalogTitle(titleId))) return json(res,400,{error:'Choose a valid title.'});
+    if (typeof saved!=='boolean'||(!titles.some(title=>title.id===titleId)&&!await indexedTitle(titleId).catch(()=>null)&&!await tvmazeCatalogTitle(titleId))) return json(res,400,{error:'Choose a valid title.'});
     const result=await db.transaction(async tx=>{
       const row=await tx.prepare('UPDATE users SET saved=saved WHERE id=? RETURNING saved').get(user.id);
       const items=new Set(JSON.parse(row.saved));

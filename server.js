@@ -1,3 +1,4 @@
+import { indexEnabled,indexedTitle,searchIndex,syncCatalog } from './catalog-index.js';
 import { humanSiteKey } from './human-verification.js';
 import { sourceRatings,rateSource } from './playback-ratings.js';
 import { sportsHighlights } from './sports-highlights.js';
@@ -74,10 +75,12 @@ const supportChannels=Object.fromEntries(Object.entries({
 }));
 const audioFormats={'audio/webm':'webm','video/webm':'webm','audio/mp4':'m4a','audio/mpeg':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/ogg':'ogg','audio/flac':'flac'};
 async function rank(clue,language){
+  const indexed=await searchIndex({query:clue,limit:32}).catch(()=>[]);
+  const candidates=[...new Map([...indexed,...titles].map(title=>[title.id,title])).values()];
   if(aiReady){
-    try{return await aiRank(clue,titles,['en','fr','es'].includes(language)?language:'en');}catch {}
+    try{return await aiRank(clue,candidates,['en','fr','es'].includes(language)?language:'en');}catch {}
   }
-  const results=matchCatalog(clue,titles);
+  const results=matchCatalog(clue,candidates);
   return {results,engine:'local-clue-matching',followUp:results.length>1?'Do you remember a line, cast member, or another detail?':''};
 }
 const recommendationCache=new Map();
@@ -103,11 +106,22 @@ async function titleRecommendations(title,language){
   recommendationCache.set(key,{until:Date.now()+3600000,promise});
   return promise;
 }
-const catalogTitle=async id=>titles.find(title=>title.id===id)||await findHomeTitle(id)||await tvmazeCatalogTitle(id);
+const catalogTitle=async id=>titles.find(title=>title.id===id)||await indexedTitle(id).catch(()=>null)||await findHomeTitle(id)||await tvmazeCatalogTitle(id);
 createServer(async (req,res) => {
   try {
     const url = new URL(req.url,'http://localhost');
     const path=url.pathname;
+    if(path==='/internal/catalog-sync'&&req.method==='POST'){
+      const secret=process.env.MOVIEDETECT_CATALOG_SYNC_TOKEN;
+      const authorization=req.headers.authorization;
+      if(!indexEnabled||!secret||secret.length<32||typeof authorization!=='string'||
+        !timingSafeEqual(hash(authorization),hash('Bearer '+secret)))return json(res,404,{error:'Not found'});
+      try{return json(res,200,await syncCatalog());}
+      catch(error){
+        console.warn('Catalog synchronization failed:',error.message);
+        return json(res,503,{error:'Catalog synchronization could not finish.'});
+      }
+    }
     if(!permitted(req,path))return json(res,403,{error:'Use the MovieDetect frontend to access this API.'});
     if(path.startsWith('/api/admin/')){
       return await adminApi(req,res,url,{json,readBody,catalog:()=>[...new Map([...homeTitles(),...titles].map(item=>[item.id,item])).values()],
@@ -175,7 +189,17 @@ createServer(async (req,res) => {
     }
     if(req.method==='GET'&&path==='/api/catalog/discover'){
       if(limited(req,path,60))return json(res,429,{error:'Try again in a minute.'});
-      try{return json(res,200,await discoverCatalog(url.searchParams));}
+      try{
+        const params=url.searchParams;
+        const kind=params.get('type')==='tv'?'tv':'movie';
+        const indexPage=Math.min(500,Math.max(1,parseInt(params.get('page'),10)||1));
+        const results=await searchIndex({kind,query:(params.get('q')||'').slice(0,150),
+          year:params.get('year')||'',rating:Number(params.get('rating'))||0,genre:params.get('genre')||'',
+          country:params.get('country')||'',sort:params.get('sort'),offset:(indexPage-1)*24,limit:25}).catch(()=>[]);
+        if(results.length)return json(res,200,{results:results.slice(0,24),nextPage:indexPage<500&&results.length>24?indexPage+1:null,source:'index'});
+        if(params.get('index')==='1')return json(res,200,{results:[],nextPage:null,source:'index'});
+        return json(res,200,await discoverCatalog(params));
+      }
       catch{return json(res,503,{error:'The extended catalog is temporarily unavailable.'});}
     }
     if(req.method==='GET'&&path==='/api/schedule/upcoming'){
@@ -250,14 +274,10 @@ createServer(async (req,res) => {
       const user=await getUser(req);
       const disabled=await disabledPlaybackSources();
       const results=await Promise.all(ids.map(async id=>{
-        const title=await catalogTitle(id);
-        if(kind==='title'&&!title)return [id,'unavailable'];
-        const result=await findPlayback({kind,id,title,country,headers:req.headers,season:0,episode:0})
-          .catch(()=>({items:[],unavailable:true}));
-        const items=result.items.filter(item=>!disabled.has(item.stream.type));
-        const eligible=await Promise.all(items.map(item=>accessGranted(user,item.access)));
-        return [id,eligible.includes(true)?'available':items.length?'membership':
-          result.unavailable?'retry':'unavailable'];
+        const saved=resolvePlayback(kind,id);
+        if(!saved||saved.stream.type==='provider'||disabled.has(saved.stream.type))return [id,'unchecked'];
+        if(saved.countries&&!saved.countries.includes(country))return [id,'region'];
+        return [id,await accessGranted(user,saved.access)?'available':'membership'];
       }));
       return json(res,200,{titles:Object.fromEntries(results)});
     }

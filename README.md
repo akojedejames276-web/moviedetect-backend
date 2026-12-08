@@ -206,3 +206,12 @@ Provider pages tested for full in-app playback can be listed in the stream manif
 and `episode` for TV. These pages open in the MovieDetect viewing panel.
 
 For existing PostgreSQL databases, apply `migrations/playback-agreement.sql` before setting `MOVIEDETECT_REQUIRE_PLAYBACK_AGREEMENT=1`. SQLite creates the agreement table at startup and enables the agreement gate. Full movie and episode requests and checkout require a verified MovieDetect email. When the agreement gate is enabled, full playback also requires an acceptance record for the current agreement version.
+
+The catalog refresh workflow runs every ten minutes on GitHub Actions. Apply
+migrations/catalog-index.sql on PostgreSQL, set MOVIEDETECT_CATALOG_INDEX=1
+on the backend, and set the same 32+ character MOVIEDETECT_CATALOG_SYNC_TOKEN
+as a Render backend environment secret and a GitHub Actions repository secret.
+Use **Run workflow** to start the first batch. The index fills gradually by
+release month and media type. TMDb limits each discover partition to 500 pages.
+Catalog search uses indexed results as they become available and can fall
+back to the existing TMDb search. Scheduled runs can be delayed by GitHub.
