@@ -4,9 +4,7 @@ import { readFileSync } from 'node:fs';
 import { openFilms } from './open-films.js';
 
 export const playbackTrial=process.env.MOVIEDETECT_PLAYBACK_TRIAL==='1';
-const trialNativeSources=new Map([
-  ['tears-of-steel',{type:'webm',url:'https://media.xiph.org/tearsofsteel/tears_of_steel_1080p.webm'}]
-]);
+
 
 const categories=new Set(['Football','Concerts','Awards']);
 const plans=new Set(['movies','live','all']);
@@ -68,6 +66,8 @@ for(const {id,videoId} of [{id:'bunny',videoId:'YE7VzlLtp-4'},...openFilms]){
     library.titles.push({id,stream:{type:'youtube',id:videoId},access:'free',countries:null});
   }
 }
+library.titles.push({id:'tears-of-steel',stream:{type:'webm',url:'https://media.xiph.org/tearsofsteel/tears_of_steel_1080p.webm'},
+  access:'free',countries:null,qualityHeight:1080});
 const isoNow=()=>new Date().toISOString();
 export function listEvents(now=isoNow()) {
   return library.events.map(({stream,replay,...event})=>({
@@ -78,7 +78,7 @@ export function listEvents(now=isoNow()) {
 export function alternateTitleStreams(id){return library.titles.filter(item=>item.id===id).slice(1);}
 export function hasLicensedTitles(){return library.titles.length>0;}
 export function availableTitleIds(){
-  return [...library.titles.map(item=>item.id),commonsFilm.id,...(researchQA?[researchFilm.id]:[])];
+  return [...new Set([...library.titles.map(item=>item.id),commonsFilm.id,...(researchQA?[researchFilm.id]:[])])];
 }
 export async function findPlayback(kind,id){
   if(researchQA&&kind==='title'&&id===researchFilm.id){
@@ -90,9 +90,7 @@ export async function findPlayback(kind,id){
 export function resolvePlayback(kind,id,now=isoNow()){
   if(kind==='title'){
     const item=library.titles.find(item=>item.id===id);
-    if(!item)return null;
-    const trialSource=playbackTrial&&item.stream.type==='youtube'&&trialNativeSources.get(id);
-    return trialSource?{...item,stream:trialSource,qualityHeight:1080}:item;
+    return item||null;
   }
   const event=library.events.find(item=>item.id===id);
   if(!event || now<event.start) return null;

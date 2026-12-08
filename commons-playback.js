@@ -8,25 +8,31 @@ export const commonsFilm={
   licenseSource:'https://commons.wikimedia.org/wiki/'+encodeURIComponent(file.replaceAll(' ','_'))
 };
 
-let cached;
+const films=new Map([
+  [commonsFilm.id,{file,license:'CC BY-SA 3.0',minimumDuration:720}],
+  ['coffee-run',{file:'File:Coffee Run - Blender Open Movie-full movie.webm',license:'CC BY 4.0',minimumDuration:180}]
+]);
+const cache=new Map();
 export async function commonsPlayback(id){
-  if(id!==commonsFilm.id)return null;
+  const title=films.get(id);
+  if(!title)return null;
+  const cached=cache.get(id);
   if(cached?.until>Date.now())return cached.promise;
   const entry={until:Date.now()+3600000};
   entry.promise=(async()=>{
-    const params=new URLSearchParams({action:'query',format:'json',formatversion:'2',titles:file,prop:'imageinfo',iiprop:'url|mime|size|extmetadata'});
+    const params=new URLSearchParams({action:'query',format:'json',formatversion:'2',titles:title.file,prop:'imageinfo',iiprop:'url|mime|size|extmetadata'});
     const response=await fetch('https://commons.wikimedia.org/w/api.php?'+params,{
       headers:{'User-Agent':'MovieDetect/1.0 (info@moviedetect.ai)'},signal:AbortSignal.timeout(5000)
     });
     if(!response.ok)throw new Error('Wikimedia Commons verification unavailable');
     const page=(await response.json()).query?.pages?.[0];
     const image=page?.imageinfo?.[0];
-    if(page?.title!==file||image?.mime!=='video/webm'||
-      image.extmetadata?.LicenseShortName?.value!=='CC BY-SA 3.0')return null;
+    if(page?.title!==title.file||image?.mime!=='video/webm'||!(image.duration>=title.minimumDuration)||
+      image.extmetadata?.LicenseShortName?.value!==title.license)return null;
     const url=new URL(image.url);
     if(url.origin!=='https://upload.wikimedia.org'||!url.pathname.startsWith('/wikipedia/commons/'))return null;
     return {id,access:'free',countries:null,qualityHeight:image.height,stream:{type:'webm',url:url.origin+url.pathname}};
-  })().catch(error=>{if(cached===entry)cached=null;throw error;});
-  cached=entry;
+  })().catch(error=>{if(cache.get(id)===entry)cache.delete(id);throw error;});
+  cache.set(id,entry);
   return entry.promise;
 }

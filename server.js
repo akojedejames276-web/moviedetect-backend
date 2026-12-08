@@ -285,7 +285,8 @@ createServer(async (req,res) => {
         const {type,url,subtitles}=candidate.stream;
         const host=url?new URL(url).hostname:'';
         const provider=type==='nexstream'?'NexStream':type==='vidsrc'?'VidSrc':type==='youtube'?'YouTube':
-          host==='upload.wikimedia.org'?'Wikimedia Commons':host==='archive.org'?'Internet Archive':'Direct stream';
+          host==='upload.wikimedia.org'?'Wikimedia Commons':host==='archive.org'?'Internet Archive':
+          host==='media.xiph.org'?'Xiph.org':'Direct stream';
         return {key,provider,embedOnly:['nexstream','vidsrc'].includes(type),qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
           rating:ratings.get(prefix+key)||null};
       }).sort((a,b)=>Number(a.embedOnly)-Number(b.embedOnly)||(b.qualityHeight||0)-(a.qualityHeight||0)||
