@@ -267,6 +267,33 @@ async function externalEpisodeOffer(title,country,season,episode){
   return matches.length===1&&matches[0].sources.some(source=>source.method==='Free'||source.method==='With ads');
 }
 
+const interstellarBrowserUrl='https://www.lookmovie2.to/movies/view/0816692-interstellar-2014';
+let browserPageCheck;
+function interstellarBrowserOption(kind,title){
+  if(kind!=='title'||title?.type==='tv'||title?.year!==2014||tmdbIdForTitle(title)!==157336)return null;
+  if(!browserPageCheck||browserPageCheck.expires<=Date.now()){
+    browserPageCheck={expires:Date.now()+10*60000,promise:(async()=>{
+      try{
+        const response=await fetch(interstellarBrowserUrl,{redirect:'error',signal:AbortSignal.timeout(2500)});
+        if(!response.ok){await response.body?.cancel();return false;}
+        const reader=response.body?.getReader();
+        if(!reader)return false;
+        try{
+          const decoder=new TextDecoder();
+          let html='';
+          while(html.length<65536&&!/<\/title>/i.test(html)){
+            const {done,value}=await reader.read();
+            if(done)break;
+            html+=decoder.decode(value,{stream:true});
+          }
+          return /<title>[^<]*\bInterstellar\b[^<]*\b2014\b[^<]*<\/title>/i.test(html);
+        }finally{await reader.cancel().catch(()=>{});}
+      }catch{return false;}
+    })()};
+  }
+  return browserPageCheck.promise.then(pageMatched=>({provider:'LookMovie',url:interstellarBrowserUrl,pageMatched}));
+}
+
 const inCountry=(item,country)=>!item.countries||item.countries.includes(country);
 async function collectPlayback({kind,id,title,country,season,episode}){
   const nexstream=nexstreamSource(kind,title,season,episode);
@@ -281,13 +308,13 @@ async function collectPlayback({kind,id,title,country,season,episode}){
     return {items,externalFree:discovery.value===true,unavailable:[approved,discovery,vidsrc].some(result=>result.status==='rejected')};
   }
   const runtime=kind==='title'?playbackRuntime(title):Promise.resolve(null);
-  const [saved,approved,discovered,commons,archive,vidsrc]=await Promise.allSettled([
+  const [saved,approved,discovered,commons,archive,vidsrc,browser]=await Promise.allSettled([
     savedPlayback(kind,id),
     kind==='title'?approvedYoutube(id,country):[],
     runtime.then(minutes=>searchApprovedYoutube(title,country,minutes)),
     kind==='title'?commonsPlayback(id):null,
     runtime.then(minutes=>archivePlayback(title,minutes)),
-    vidsrcSource(kind,title,season,episode)
+    vidsrcSource(kind,title,season,episode),interstellarBrowserOption(kind,title)
   ]);
   const candidates=[saved.value,...(kind==='title'?alternateTitleStreams(id):[]),...(approved.value||[]),...(discovered.value||[]),commons.value,...(archive.value||[]),...pages,nexstream,vidsrc.value]
     .filter(item=>item&&item.stream.type!=='provider'&&inCountry(item,country)&&
@@ -300,7 +327,7 @@ async function collectPlayback({kind,id,title,country,season,episode}){
   }
   const externalFree=discovery?.sources?.some(source=>['Free','With ads'].includes(source.method))||
     discovery?.groups?.some(([method])=>['Free','With ads'].includes(method));
-  return {items,externalFree,unavailable:discoveryFailed||[saved,approved,discovered,commons,archive,vidsrc].some(result=>result.status==='rejected')};
+  return {items,externalFree,browserOption:browser.value||undefined,unavailable:discoveryFailed||[saved,approved,discovered,commons,archive,vidsrc].some(result=>result.status==='rejected')};
 }
 
 export function streamWithProgress(item,progress){

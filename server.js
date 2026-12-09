@@ -307,11 +307,12 @@ createServer(async (req,res) => {
       const [result,disabled]=await Promise.all([
         findPlayback({kind,id,title,country,season,episode,headers:req.headers,refresh}),disabledPlaybackSources()
       ]);
+      const browserOption=ratingRequest?undefined:result.browserOption;
       const items=result.items.filter(item=>!disabled.has(item.stream.type));
       if(!items.length){
         const error=result.externalFree?'A free listing exists, but there is no verified in-app stream for this title.':
           result.unavailable?'A playback source could not be checked. Please try again.':'No verified in-app stream is available.';
-        return json(res,result.unavailable&&!result.externalFree?503:404,{error});
+        return json(res,result.unavailable&&!result.externalFree?503:404,{error,browserOption});
       }
       const grants=await Promise.all(items.map(item=>accessGranted(user,item.access)));
       const eligible=items.filter((_,index)=>grants[index]);
@@ -323,7 +324,7 @@ createServer(async (req,res) => {
       }
       const desired=url.searchParams.get('source');
       const prefix=[kind,id,kind==='episode'?season:'',kind==='episode'?episode:''].join(':')+':';
-      if(desired&&!active.has(desired))return json(res,404,{error:'This playback source is no longer available.'});
+      if(desired&&!active.has(desired))return json(res,404,{error:'This playback source is no longer available.',browserOption});
       if(ratingRequest){
         if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected JSON.'});
         const {rating}=await readBody(req);
@@ -342,17 +343,17 @@ createServer(async (req,res) => {
       }).sort((a,b)=>Number(a.manualOnly)-Number(b.manualOnly)||Number(a.embedOnly)-Number(b.embedOnly)||Number(a.providerPage)-Number(b.providerPage)||(b.qualityHeight||0)-(a.qualityHeight||0)||
         (b.rating?.average||0)-(a.rating?.average||0)||(b.rating?.votes||0)-(a.rating?.votes||0));
       const selected=desired||choices.find(choice=>!choice.manualOnly)?.key;
-      if(!selected&&choices.length)return json(res,200,{requiresSelection:true,sources:choices});
+      if(!selected&&choices.length)return json(res,200,{requiresSelection:true,sources:choices,browserOption});
       const item=active.get(selected);
       if(!item)return json(res,result.unavailable?503:404,{error:result.unavailable?
         'The Finder could not finish checking other sources. Try again.':
         result.externalFree?'A free provider lists this title, but the Finder found no other in-app stream.':
-        'No other eligible in-app source is available for this title.'});
+        'No other eligible in-app source is available for this title.',browserOption});
       const capApplies=playbackTrial&&item.access!=='free'&&!item.fullLengthQA&&kind==='title'&&['mp4','webm','hls'].includes(item.stream.type);
       const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
       const requestedProgress=Number(url.searchParams.get('progress'));
       const progress=Number.isSafeInteger(requestedProgress)&&requestedProgress>0&&requestedProgress<=86400?requestedProgress:0;
-      return json(res,200,{stream:streamWithProgress(item,progress),trialLimitSeconds,sourceKey:selected,sources:choices,hasFallback:choices.length>1});
+      return json(res,200,{stream:streamWithProgress(item,progress),trialLimitSeconds,sourceKey:selected,sources:choices,browserOption,hasFallback:choices.length>1});
     }
     if(req.method==='POST' && path==='/api/transcribe'){
       if(!aiReady)return json(res,503,{error:'Audio file transcription requires a configured provider.'});
