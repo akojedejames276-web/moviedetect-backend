@@ -8,9 +8,9 @@ Node.js 24 API service for accounts, title search and feedback, regional viewing
 
 Run npm start. The default port is 4100. Copy .env.example to .env for local development. Without provider credentials the service uses the bundled catalog and test billing.
 
-On Render, create a Node 24 web service using npm start and health check path /api/health. Mount a persistent disk, and set MOVIEDETECT_DATABASE=/var/data/moviedetect.db for that mount. Run one backend instance with SQLite, or migrate to a shared database before adding replicas. Set MOVIEDETECT_BASE_URL to the public frontend HTTPS origin for recovery and Stripe redirects.
+On Render, create a Node 24 web service using npm start and health check path /api/health. Mount a persistent disk, and set MOVIEDETECT_DATABASE=/var/data/moviedetect.db for that mount. Run one backend instance with SQLite, or migrate to a shared database before adding replicas. Set MOVIEDETECT_BASE_URL to the public frontend HTTPS origin for recovery and Monnify redirects.
 
-Configure the same random MOVIEDETECT_PROXY_TOKEN on the frontend and backend. Health and the Stripe webhook remain reachable without that secret. The webhook validates its own signature. For restricted streaming regions, configure an ingress that overwrites the country header and set MOVIEDETECT_REGION_HEADER=x-moviedetect-region. Paid streams also require provider-side access controls such as short-lived authorized URLs.
+Configure the same random MOVIEDETECT_PROXY_TOKEN on the frontend and backend. Health and the Monnify webhook remain reachable without that secret. The webhook validates its own signature. For restricted streaming regions, configure an ingress that overwrites the country header and set MOVIEDETECT_REGION_HEADER=x-moviedetect-region. Paid streams also require provider-side access controls such as short-lived authorized URLs.
 
 ## Production providers
 
@@ -19,7 +19,7 @@ Configure the same random MOVIEDETECT_PROXY_TOKEN on the frontend and backend. H
 | AI ranking and uploaded dialogue transcription | OpenAI API key OPENAI_API_KEY | Implemented for the bundled catalog. |
 | Regional viewing listings | TMDB API Read Access Token MOVIEDETECT_TMDB_TOKEN | Implemented for mapped titles via TMDB/JustWatch. Full catalog ingestion is separate work. |
 | Recovery and support email | RESEND_API_KEY, verified MOVIEDETECT_FROM_EMAIL, optional MOVIEDETECT_SUPPORT_EMAIL | Implemented. |
-| Hosted checkout and installments | STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, merchant approvals and approved prices | Implemented. Register /api/billing/webhook for checkout completion and asynchronous payment success. Future installments are paid individually. |
+| Hosted checkout and installments | MONNIFY_API_KEY, MONNIFY_SECRET_KEY, MONNIFY_CONTRACT_CODE, MONNIFY_MODE | Implemented. Register /api/billing/monnify/webhook for transaction completion. Future installments are paid individually. |
 | Movie and live playback | MOVIEDETECT_STREAMS_FILE, licensed HLS/MP4 feeds or official viewing links, territory and replay rights | Manifest and access checks implemented. Licensed sources and protected stream delivery require provider access. |
 | Soundtrack recognition | ACRCloud or comparable recognition provider and database | Adapter still needed. Current audio mode transcribes spoken dialogue. |
 | Broad screenshot, clip and cast identification | Vision/video recognition, licensed reference media and inference infrastructure | The included local index covers known posters and sample frames. Broad recognition and face matching still need development. |
@@ -31,7 +31,7 @@ See streams.example.json for the stream manifest shape. Multicurrency display, p
 
 - Confirm /api/health and the frontend /healthz endpoint are healthy.
 - Verify login, viewing progress, and a restart using persistent storage.
-- Complete Stripe test checkout and validate signed payment webhooks before switching to live credentials.
+- Complete Monnify sandbox checkout and validate signed payment webhooks before switching to live credentials.
 - Verify approved providers, playback rights, actual streams, and checkout in each enabled market.
 - Verify recovery email through the configured sender and catalog availability through TMDB.
 - Confirm commercial rights to artwork, asset delivery, and all launch content.
@@ -50,11 +50,10 @@ SQLite remains the local default when the variable is absent.
 Existing Supabase deployments also need `migrations/profile-and-payment-history.sql`.
 It adds private profile, email-verification, and payment-date tables for the
 backend role. Set the Resend sender and API key to enable verification email.
-Live Stripe receipts are available after the backend records a confirmed payment.
+Previously recorded payments remain visible in payment history.
 
 Apply `migrations/membership-pause-and-stripe-customer.sql` on Supabase before
-deploying the pause and hosted card setup endpoints. Stripe Checkout setup mode
-collects card details without an immediate payment. Monthly passes retain their
+deploying the membership pause endpoint. Monthly passes retain their
 original 30-day window while paused.
 
 Use `MOVIEDETECT_SUPPORT_EMAIL` and `MOVIEDETECT_SUPPORT_PHONE` for the public support contacts. Supply the phone in international format.
@@ -63,20 +62,14 @@ Optional support links are configured through `MOVIEDETECT_SUPPORT_WHATSAPP`,
 `MOVIEDETECT_SUPPORT_INSTAGRAM`, `MOVIEDETECT_SUPPORT_FACEBOOK`, and
 `MOVIEDETECT_SUPPORT_X`. Use the business's official HTTPS links.
 
-### Stripe sandbox
+### Monnify checkout
 
-Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on the backend. Register
-`/api/billing/webhook` on its public HTTPS origin for
-`checkout.session.completed` and `checkout.session.async_payment_succeeded`.
-Use the webhook signing secret from that endpoint. MovieDetect redirects to
-hosted Checkout and does not require a publishable key for this integration.
-Stripe test-mode orders do not grant real premium playback.
-
-MovieDetect's existing membership products are prepaid passes. Checkout uses
-payment mode, and each installment is initiated by the customer. Introducing
-auto-renewal would require an opt-in Stripe Billing subscription flow with
-recurring Prices, an explicit renewal policy, and separate subscription and
-invoice webhook handlers.
+Set MONNIFY_API_KEY, MONNIFY_SECRET_KEY, MONNIFY_CONTRACT_CODE, and
+MONNIFY_MODE=sandbox on the backend. Use live credentials with MONNIFY_MODE=live
+only after verifying a sandbox payment. Register Transaction completion at
+https://moviedetectai.com.ng/api/billing/monnify/webhook. The backend validates
+the Monnify signature and credits the matching NGN installment once. Automatic
+refund processing and recurring debit mandates are outside this integration.
 
 Set `MOVIEDETECT_WATCHMODE_KEY` on the backend to enable regional provider links for mapped titles. TMDB/JustWatch listings remain available independently.
 
@@ -102,7 +95,7 @@ same randomly generated `MOVIEDETECT_PROXY_TOKEN`. On the frontend only, set a
 separate `MOVIEDETECT_QA_PASSWORD` of at least 16 characters. Invite testers over
 HTTPS with the username `tester` and share the password privately. Each tester
 then creates a MovieDetect account in the QA database. Use a fresh database and
-the QA-specific `BACKEND_URL` and `PUBLIC_ORIGIN`. Enable Stripe test credentials
+the QA-specific `BACKEND_URL` and `PUBLIC_ORIGIN`. Enable Monnify sandbox credentials
 only if testing billing.
 
 Search for “Nina Paley animated Ramayana jazz” and open **Sita Sings the Blues**
@@ -176,7 +169,7 @@ there are other apps using Firestore, preserve their rules and ensure
 
 Firebase authenticates users and stores linked viewers' language, market,
 and currency. MovieDetect keeps the SQL account ID so watchlists, playback
-history, support and Stripe records remain attached to the existing account.
+history, support and billing records remain attached to the existing account.
 Existing viewers can sign in with their MovieDetect password, reopen
 `/signin`, and use Firebase with the same verified email to link the two
 accounts. Phone-only sign-in currently creates a separate viewer account.

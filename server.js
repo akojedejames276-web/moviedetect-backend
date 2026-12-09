@@ -1,3 +1,4 @@
+import { monnifyReady,monnifyTestMode } from './monnify.js';
 import { authorizeCatalogSync } from './catalog-sync-auth.js';
 import { indexEnabled,indexedTitle,searchIndex,syncCatalog } from './catalog-index.js';
 import { humanSiteKey } from './human-verification.js';
@@ -18,7 +19,7 @@ import { adminApi,disabledPlaybackSources } from './admin.js';
 import { viewerApi } from './viewer.js';
 import { accountApi,getUser,playbackOnboarding } from './accounts.js';
 import { titles, prices, plans } from './catalog.js';
-import { aiRank,aiReady,baseUrl,emailReady,stripeReady,stripeTestMode,supportReady,transcribe } from './integrations.js';
+import { aiRank,aiReady,baseUrl,emailReady,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices,subscriptionPrices } from './billing.js';
 import { tmdbIdForTitle,providerReady,watchOptions,regionalFreeMovies,findTitlePreview,regionalTrending } from './watch-options.js';
 import { listEvents,availableTitleIds,resolvePlayback,playbackTrial,playbackCountry } from './playback.js';
@@ -28,7 +29,7 @@ const proxySecret=process.env.MOVIEDETECT_PROXY_TOKEN;
 const hash=value=>createHash('sha256').update(value).digest();
 const proxyHash=proxySecret?hash(proxySecret):null;
 function permitted(req,path){
-  if(!proxyHash || path==='/api/health' || path==='/api/billing/webhook')return true;
+  if(!proxyHash || path==='/api/health' || path==='/api/billing/monnify/webhook')return true;
   const supplied=req.headers['x-moviedetect-proxy'];
   return typeof supplied==='string'&&timingSafeEqual(proxyHash,hash(supplied));
 }
@@ -124,7 +125,7 @@ createServer(async (req,res) => {
     if(path.startsWith('/api/admin/')){
       return await adminApi(req,res,url,{json,readBody,catalog:()=>[...new Map([...homeTitles(),...titles].map(item=>[item.id,item])).values()],
         integrations:{NexStream:nexstreamReady,VidSrc:vidsrcReady,'Playback Finder':finderReady,OpenAI:aiReady,'Watch providers':providerReady,
-          'Email verification':Boolean(emailReady&&baseUrl),'Support email':supportReady,OMDb:omdbReady,Stripe:stripeReady}});
+          'Email verification':Boolean(emailReady&&baseUrl),'Support email':supportReady,OMDb:omdbReady,Monnify:monnifyReady}});
     }
     if(path==='/api/offline-matcher.js' && req.method==='GET'){
       res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Content-Length':matcherSource.length,'Cache-Control':'no-cache'});
@@ -372,7 +373,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,humanSiteKey,playbackTrial,researchQA,finderReady,nexstreamReady,vidsrcReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:stripeReady,sandbox:!stripeReady||stripeTestMode
+      supportContact,supportChannels,humanSiteKey,playbackTrial,researchQA,finderReady,nexstreamReady,vidsrcReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:monnifyReady,sandbox:!monnifyReady||monnifyTestMode
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {
