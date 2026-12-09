@@ -59,7 +59,10 @@ function loadLibrary() {
       const episodic=item.season!==undefined||item.episode!==undefined;
       if(episodic&&(!Number.isSafeInteger(item.season)||item.season<0||
         !Number.isSafeInteger(item.episode)||item.episode<1))return [];
-      return [{id:item.id,season:item.season,episode:item.episode,access:parseAccess(item.access,'free'),
+      const freeOfferUrl=safeUrl(item.freeOfferUrl);
+      if(item.freeOfferUrl!==undefined&&!freeOfferUrl)return [];
+      return [{id:item.id,season:item.season,episode:item.episode,freeOfferUrl,qualityHeight:qualityHeight(item.qualityHeight),
+        access:parseAccess(item.access,freeOfferUrl?'free':'movies'),
         countries:territories(item.countries),stream:{type:'provider-page',url,provider:item.provider.trim().slice(0,50)}}];
     }),
     episodes:(config.episodes||[]).flatMap(item=>{

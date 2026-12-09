@@ -80,7 +80,7 @@ async function watchmodeSources(type,id,country){
       try{
         const url=new URL(record.web_url);
         if(url.protocol!=='https:'||url.username||url.password)return [];
-        const key=record.name.toLowerCase()+':'+method;
+        const key=record.name.toLowerCase()+':'+method+':'+url.href;
         if(seen.has(key))return [];
         seen.add(key);
         return [{name:record.name,method,url:url.href,providerId:record.source_id}];
@@ -126,7 +126,7 @@ async function tmdbSources(type,id,country){
 }
 
 
-export async function watchOptions(title,country,{includeLogos=true,language='en'}={}){
+export async function watchOptions(title,country,{includeLogos=true,language='en',keepOfferLinks=false}={}){
   const id=tmdbIdForTitle(title);
   if(!providerReady||!Number.isInteger(id))return {configured:providerReady,available:false};
   const type=title.type==='tv'?'tv':'movie';
@@ -147,7 +147,7 @@ export async function watchOptions(title,country,{includeLogos=true,language='en
     })),
     ...(availability.value||[])
   ]){
-    const key=source.name.toLowerCase()+':'+source.method;
+    const key=source.name.toLowerCase()+':'+source.method+(keepOfferLinks?':'+source.url:'');
     const previous=sourcesByOffer.get(key);
     if(!previous)sourcesByOffer.set(key,{...source,logo:includeLogos?source.logo:null});
     else if(includeLogos&&!previous.logo)previous.logo=source.logo;

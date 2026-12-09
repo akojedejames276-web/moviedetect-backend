@@ -190,15 +190,20 @@ to use verified in-app sources for playback.
 Hosted full-length sources may be mapped through `MOVIEDETECT_STREAMS_FILE`
 or the same JSON in `MOVIEDETECT_STREAMS_JSON`. Include an `episodes` array for
 direct TV sources. Each episode entry uses the same fields as a title, plus
-numeric `season` and `episode`. The Finder checks the exact episode, territory,
-and access plan before offering the source.
+numeric `season` and `episode`. The Finder checks the exact episode and access
+plan. The viewing country is a hint for regional catalogs. Upstream players
+can apply their own playback restrictions.
 
 Provider pages tested for full in-app playback can be listed in the stream manifest's
 `providerPages` array. Each entry takes `id`, `provider`, an HTTPS `url`,
-`embedVerified: true`, optional `countries` and `access`, and numeric `season`
-and `episode` for TV. These pages open in the MovieDetect viewing panel.
+`embedVerified: true`, optional `qualityHeight` and `access`, and numeric
+`season` and `episode` for TV. These pages open in the MovieDetect viewing panel.
+Provider pages default to paid access. To publish a separately tested embed
+when a matching free or ad-supported offer is present, set `freeOfferUrl` to
+the exact HTTPS deep link from the availability feed. The Finder opens the
+configured embed URL, and defaults that entry to free access.
 
-For existing PostgreSQL databases, apply `migrations/playback-agreement.sql` before setting `MOVIEDETECT_REQUIRE_PLAYBACK_AGREEMENT=1`. SQLite creates the agreement table at startup and enables the agreement gate. Full movie and episode requests and checkout require a verified MovieDetect email. When the agreement gate is enabled, full playback also requires an acceptance record for the current agreement version.
+For existing PostgreSQL databases, apply `migrations/playback-agreement.sql` before setting `MOVIEDETECT_REQUIRE_PLAYBACK_AGREEMENT=1`. SQLite creates the agreement table at startup. Paid playback requires an active eligible MovieDetectAI plan and one acceptance record per account and agreement version. Paid playback is unavailable until agreement recording is configured. Checkout still requires a verified MovieDetectAI email.
 
 The catalog refresh workflow runs every ten minutes on GitHub Actions. Apply
 migrations/catalog-index.sql on PostgreSQL and set MOVIEDETECT_CATALOG_INDEX=1

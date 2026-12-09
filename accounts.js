@@ -21,8 +21,7 @@ const publicUser = row => row ? { id:row.id,name:row.name,email:row.email,saved:
 export const playbackAgreementVersion='2026-12-08';
 export const requirePlaybackAgreement=!process.env.DATABASE_URL||process.env.MOVIEDETECT_REQUIRE_PLAYBACK_AGREEMENT==='1';
 export async function playbackOnboarding(user){
-  if(!user?.verified_at)return {code:'EMAIL_VERIFICATION_REQUIRED',error:'Verify your MovieDetect email to watch the full video.'};
-  if(!requirePlaybackAgreement)return null;
+  if(!requirePlaybackAgreement)return {code:'PLAYBACK_AGREEMENT_UNAVAILABLE',error:'Playback agreement recording is temporarily unavailable.'};
   const accepted=await db.prepare('SELECT accepted_at FROM playback_agreements WHERE user_id=? AND version=?')
     .get(user.id,playbackAgreementVersion);
   if(!accepted)return {code:'PLAYBACK_AGREEMENT_REQUIRED',error:'Read and accept the playback agreement to continue.',version:playbackAgreementVersion};
@@ -110,7 +109,6 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected a JSON request.'});
     const user=await getUser(req);
     if(!user)return json(res,401,{error:'Sign in to accept the playback agreement.'});
-    if(!user.verified_at)return json(res,403,{error:'Verify your email before accepting the playback agreement.'});
     const {version}=await readBody(req);
     if(version!==playbackAgreementVersion)return json(res,409,{error:'The playback agreement changed. Open the title again to read the current version.'});
     await db.prepare('INSERT INTO playback_agreements (user_id,version,accepted_at) VALUES (?,?,?) ON CONFLICT DO NOTHING')
