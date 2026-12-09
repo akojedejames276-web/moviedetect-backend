@@ -109,6 +109,14 @@ async function titleRecommendations(title,language){
   return promise;
 }
 const catalogTitle=async id=>titles.find(title=>title.id===id)||await indexedTitle(id).catch(()=>null)||await findHomeTitle(id)||await tvmazeCatalogTitle(id);
+function freeCatalogTitle(title){
+  if(!Number.isFinite(title?.rating)||title.rating<=0||title.rating>=5||!Number.isInteger(title.year))return false;
+  const cutoff=new Date();
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear()-12);
+  const released=title.releaseDate||title.premiere;
+  return /^\d{4}-\d{2}-\d{2}$/.test(released||'')?
+    released<=cutoff.toISOString().slice(0,10):title.year<=cutoff.getUTCFullYear();
+}
 createServer(async (req,res) => {
   try {
     const url = new URL(req.url,'http://localhost');
@@ -274,7 +282,9 @@ createServer(async (req,res) => {
       const results=await Promise.all(ids.map(async id=>{
         const saved=resolvePlayback(kind,id);
         if(!saved||saved.stream.type==='provider'||disabled.has(saved.stream.type))return [id,'unchecked'];
-        return [id,await accessGranted(user,saved.access)?'available':'membership'];
+        if(kind==='title'&&!user)return [id,'unchecked'];
+        const freeWithAccount=saved.access==='movies'&&kind==='title'&&freeCatalogTitle(await catalogTitle(id));
+        return [id,freeWithAccount||await accessGranted(user,saved.access)?'available':'membership'];
       }));
       return json(res,200,{titles:Object.fromEntries(results)});
     }
@@ -301,7 +311,9 @@ createServer(async (req,res) => {
       const [result,disabled]=await Promise.all([
         findPlayback({kind,id,title,country,season,episode,headers:req.headers,refresh}),disabledPlaybackSources()
       ]);
-      const items=result.items.filter(item=>!disabled.has(item.stream.type));
+      const freeWithAccount=Boolean(user&&freeCatalogTitle(title));
+      const items=result.items.filter(item=>!disabled.has(item.stream.type)).map(item=>
+        freeWithAccount&&item.access==='movies'?{...item,access:'free'}:item);
       if(!items.length){
         const error=result.externalFree?'A free listing exists, but there is no verified in-app stream for this title.':
           result.unavailable?'A playback source could not be checked. Please try again.':'No verified in-app stream is available.';
@@ -331,7 +343,8 @@ createServer(async (req,res) => {
         const provider=type==='provider-page'?candidate.stream.provider:type==='nexstream'?'NexStream':type==='vidsrc'?'VidSrc':type==='youtube'?'YouTube':
           host==='upload.wikimedia.org'?'Wikimedia Commons':host==='archive.org'?'Internet Archive':
           host==='media.xiph.org'?'Xiph.org':'Direct stream';
-        return {key,provider,providerPage:type==='provider-page',manualOnly:type==='nexstream',embedOnly:['nexstream','vidsrc'].includes(type),qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
+        const embedOnly=['nexstream','vidsrc'].includes(type);
+        return {key,provider,providerPage:type==='provider-page',manualOnly:embedOnly,embedOnly,qualityHeight:candidate.qualityHeight||null,subtitles:subtitles?.length||0,
           rating:ratings.get(prefix+key)||null};
       }).sort((a,b)=>Number(a.manualOnly)-Number(b.manualOnly)||Number(a.embedOnly)-Number(b.embedOnly)||(b.qualityHeight||0)-(a.qualityHeight||0)||
         (b.rating?.average||0)-(a.rating?.average||0)||(b.rating?.votes||0)-(a.rating?.votes||0));
@@ -350,7 +363,7 @@ createServer(async (req,res) => {
       const trialLimitSeconds=capApplies&&!await accessGranted(user,'movies')?900:null;
       const requestedProgress=Number(url.searchParams.get('progress'));
       const progress=Number.isSafeInteger(requestedProgress)&&requestedProgress>0&&requestedProgress<=86400?requestedProgress:0;
-      return json(res,200,{stream:streamWithProgress(item,progress),trialLimitSeconds,sourceKey:selected,sources:choices,hasFallback:choices.length>1});
+      return json(res,200,{stream:streamWithProgress(item,progress),trialLimitSeconds,expectedDurationSeconds:result.expectedDurationSeconds,sourceKey:selected,sources:choices,hasFallback:choices.length>1});
     }
     if(req.method==='POST' && path==='/api/transcribe'){
       if(!aiReady)return json(res,503,{error:'Audio file transcription requires a configured provider.'});

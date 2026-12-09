@@ -11,12 +11,13 @@ async function publicJson(path){
 }
 
 export async function episodeIdentity(title,season,episode){
-  const imdb=await imdbIdForTitle(title);
+  const imdb=/^tt\d{7,12}$/.test(title.imdbId||'')?title.imdbId:await imdbIdForTitle(title);
   if(!imdb)return null;
   const show=await publicJson('/lookup/shows?'+new URLSearchParams({imdb}));
   if(!Number.isSafeInteger(show?.id)||show.externals?.imdb!==imdb)return null;
   const item=await publicJson('/shows/'+show.id+'/episodebynumber?'+new URLSearchParams({season,number:episode}));
-  return item?.season===season&&item.number===episode&&typeof item.name==='string'?{name:item.name}:null;
+  return item?.season===season&&item.number===episode&&typeof item.name==='string'?
+    {name:item.name,runtime:Number.isFinite(item.runtime)&&item.runtime>0?item.runtime:null}:null;
 }
 
 export function episodeSchedule(title){
@@ -75,7 +76,7 @@ const posterFromShow=show=>[show.image?.original,show.image?.medium]
 function scheduleShow(show,episode){
   const posterUrl=posterFromShow(show);
   if(!Number.isSafeInteger(show.id)||!show.name||!posterUrl)return null;
-  return {id:'tvmaze-'+show.id,title:show.name,type:'tv',year:Number(show.premiered?.slice(0,4))||null,
+  return {id:'tvmaze-'+show.id,title:show.name,type:'tv',premiere:show.premiered,year:Number(show.premiered?.slice(0,4))||null,
     genre:show.genres?.[0]||'TV Series',genres:show.genres||[],posterUrl,rating:show.rating?.average||null,
     description:String(show.summary||'').replace(/<[^>]*>/g,' ').trim().slice(0,400),
     imdbId:/^tt\d{7,12}$/.test(show.externals?.imdb||'')?show.externals.imdb:null,

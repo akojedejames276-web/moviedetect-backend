@@ -94,7 +94,7 @@ async function verifyUpload(source){
   const title=video?.snippet?.title||'';
   const full=source.handle?/^blood\s*(?:&|and)\s*romance\b/i.test(title)&&duration>=2400:
     Math.abs(duration-source.fullDurationSeconds)<=5;
-  if(video?.snippet?.channelId!==publisher||video.status?.privacyStatus!=='public'||
+  if(/\b(?:trailer|teaser|sneak peek|first \d+ minutes)\b/i.test(title)||video?.snippet?.channelId!==publisher||video.status?.privacyStatus!=='public'||
      video.status.embeddable!==true||video.snippet.liveBroadcastContent!=='none'||!full||
      video.contentDetails?.contentRating?.ytRating==='ytAgeRestricted')return {status:'unavailable'};
   return {status:'verified',duration,region:video.contentDetails?.regionRestriction,qualityHeight:video.contentDetails?.definition==='hd'?720:0};
@@ -252,15 +252,15 @@ async function vidsrcSource(kind,title,season,episode){
   return {id:title.id,access:'movies',stream:{type:'vidsrc',url:'https://vidsrc.mov'+path}};
 }
 
-async function episodeOffers(title,country,season,episode){
+async function episodeOffers(title,country,identity){
   if(!streamingAvailabilityReady)return [];
   const id=tmdbIdForTitle(title);
   if(!Number.isSafeInteger(id))return [];
-  const [identity,seasons]=await Promise.all([
-    episodeIdentity(title,season,episode),streamingAvailabilitySources('tv',id,country,{granularity:'episode'})
+  const [episode,seasons]=await Promise.all([
+    identity,streamingAvailabilitySources('tv',id,country,{granularity:'episode'})
   ]);
-  if(!identity)return [];
-  const matches=seasons.flatMap(group=>group.episodes).filter(item=>item.title?.trim().toLowerCase()===identity.name?.trim().toLowerCase());
+  if(!episode)return [];
+  const matches=seasons.flatMap(group=>group.episodes).filter(item=>item.title?.trim().toLowerCase()===episode.name?.trim().toLowerCase());
   return matches.length===1?matches[0].sources:[];
 }
 
@@ -275,13 +275,17 @@ async function collectPlayback({kind,id,title,country,season,episode}){
   const nexstream=nexstreamSource(kind,title,season,episode);
   const pages=verifiedProviderPages(kind,id,season,episode);
   if(kind==='episode'){
+    const configured=configuredEpisodeStreams(id,season,episode);
+    const identity=streamingAvailabilityReady||configured.length?
+      episodeIdentity(title,season,episode).catch(()=>null):Promise.resolve(null);
     const [approved,vidsrc,discovery]=await Promise.allSettled([
       approvedYoutube(episodeKey(id,season,episode)),vidsrcSource(kind,title,season,episode),
-      episodeOffers(title,country,season,episode)
+      episodeOffers(title,country,identity)
     ]);
     const offers=discovery.value||[];
-    const items=rankPlayback([...configuredEpisodeStreams(id,season,episode),...(approved.value||[]),...playableProviderPages(pages,offers),nexstream,vidsrc.value]);
-    return {items,externalFree:offers.some(freeOffer),unavailable:[approved,discovery,vidsrc].some(result=>result.status==='rejected')};
+    const items=rankPlayback([...configured,...(approved.value||[]),...playableProviderPages(pages,offers),nexstream,vidsrc.value]);
+    return {items,externalFree:offers.some(freeOffer),expectedDurationSeconds:(await identity)?.runtime*60||undefined,
+      unavailable:[approved,discovery,vidsrc].some(result=>result.status==='rejected')};
   }
   const runtime=kind==='title'?playbackRuntime(title):Promise.resolve(null);
   const [saved,approved,discovered,commons,archive,vidsrc,discovery]=await Promise.allSettled([
@@ -299,7 +303,8 @@ async function collectPlayback({kind,id,title,country,season,episode}){
       !(item.stream.type==='youtube'&&item.stream.id===title?.trailer));
   const items=rankPlayback(candidates);
   const externalFree=offers.some(freeOffer)||discovery.value?.groups?.some(([method])=>freeOfferMethods.has(method));
-  return {items,externalFree,unavailable:[saved,approved,discovered,commons,archive,vidsrc,discovery].some(result=>result.status==='rejected')};
+  return {items,externalFree,expectedDurationSeconds:(await runtime.catch(()=>null))*60||undefined,
+    unavailable:[saved,approved,discovered,commons,archive,vidsrc,discovery].some(result=>result.status==='rejected')};
 }
 
 export function streamWithProgress(item,progress){
