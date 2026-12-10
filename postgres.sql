@@ -18,6 +18,15 @@ CREATE TABLE IF NOT EXISTS membership_payments (
  membership_id TEXT NOT NULL, step INTEGER NOT NULL, provider_id TEXT NOT NULL UNIQUE,
  PRIMARY KEY(membership_id,step)
 );
+CREATE TABLE IF NOT EXISTS membership_controls (
+  membership_id TEXT PRIMARY KEY REFERENCES memberships(id) ON DELETE CASCADE,
+  manual_reference TEXT,
+  replaced_at TEXT
+);
+ALTER TABLE membership_controls ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT, UPDATE ON membership_controls TO moviedetect_app;
+DROP POLICY IF EXISTS backend_membership_controls ON membership_controls;
+CREATE POLICY backend_membership_controls ON membership_controls TO moviedetect_app USING (true) WITH CHECK (true);
 CREATE TABLE IF NOT EXISTS checkout_sessions (
  membership_id TEXT NOT NULL, step INTEGER NOT NULL, session_id TEXT NOT NULL,
  PRIMARY KEY(membership_id,step)

@@ -8,3 +8,8 @@ CREATE TABLE IF NOT EXISTS billing_customers (
   stripe_customer_id TEXT NOT NULL UNIQUE,
   PRIMARY KEY (user_id,sandbox)
 );
+CREATE TABLE IF NOT EXISTS membership_controls (
+  membership_id TEXT PRIMARY KEY REFERENCES memberships(id) ON DELETE CASCADE,
+  manual_reference TEXT,
+  replaced_at TEXT
+);

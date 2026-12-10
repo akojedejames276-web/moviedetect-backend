@@ -6,7 +6,7 @@ Node.js 24 API service for accounts, title search and feedback, regional viewing
 
 ## Run and deploy
 
-Run npm start. The default port is 4100. Copy .env.example to .env for local development. Without provider credentials the service uses the bundled catalog and test billing.
+Run npm ci, then npm start. The default port is 4100. Copy .env.example to .env for local development. Without provider credentials the service uses the bundled catalog and automated checkout is unavailable.
 
 On Render, create a Node 24 web service using npm start and health check path /api/health. Mount a persistent disk, and set MOVIEDETECT_DATABASE=/var/data/moviedetect.db for that mount. Run one backend instance with SQLite, or migrate to a shared database before adding replicas. Set MOVIEDETECT_BASE_URL to the public frontend HTTPS origin for recovery and Monnify redirects.
 
@@ -70,6 +70,15 @@ only after verifying a sandbox payment. Register Transaction completion at
 https://moviedetectai.com.ng/api/billing/monnify/webhook. The backend validates
 the Monnify signature and credits the matching NGN installment once. Automatic
 refund processing and recurring debit mandates are outside this integration.
+
+Apply `migrations/manual-memberships.sql` before deploying the membership controls
+to an existing PostgreSQL database. Local SQLite creates the table at startup.
+Verified dashboard administrators can approve an offline payment request in
+Billing or assign Free, Standard, or Premium from Accounts. For paid assignments,
+confirm the full quoted term and record the offline payment reference. An
+assignment starts the new term at approval, replaces existing live entitlements,
+and preserves payment history. For a pending Monnify checkout, use **Verify
+Monnify payment** to reconcile the recorded reference with Monnify.
 
 Set `MOVIEDETECT_WATCHMODE_KEY` on the backend to enable regional provider links for mapped titles. TMDB/JustWatch listings remain available independently.
 

@@ -170,11 +170,26 @@ async function movieDetails(tmdbId){
       headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(2800)
     });
     if(!response.ok)return {};
-    const {poster_path:poster,release_date:releaseDate,overview,videos}=await response.json();
+    const {poster_path:poster,release_date:releaseDate,overview,videos,runtime}=await response.json();
     const trailer=officialTrailer(videos?.results);
     return {poster:/^\/[A-Za-z0-9]+\.(png|jpg|webp)$/.test(poster||'')?'https://image.tmdb.org/t/p/w342'+poster:null,
-      releaseDate,trailer,description:typeof overview==='string'?overview.slice(0,360):''};
+      releaseDate,trailer,runtime,description:typeof overview==='string'?overview.slice(0,360):''};
   }catch{return {};}
+}
+
+export async function tmdbPlaybackRuntime(title,season,episode){
+  const id=tmdbIdForTitle(title);
+  if(!tmdbToken||!Number.isSafeInteger(id)||id<1)return null;
+  if(title.type!=='tv'){
+    const {runtime}=await movieDetails(id);
+    return Number.isSafeInteger(runtime)&&runtime>0?runtime:null;
+  }
+  const response=await fetch('https://api.themoviedb.org/3/tv/'+id+'/season/'+season+'/episode/'+episode,{
+    headers:{Authorization:'Bearer '+tmdbToken,Accept:'application/json'},signal:AbortSignal.timeout(2800)
+  });
+  if(!response.ok)return null;
+  const item=await response.json();
+  return item.season_number===season&&item.episode_number===episode&&Number.isSafeInteger(item.runtime)&&item.runtime>0?item.runtime:null;
 }
 
 export function regionalFreeMovies(country,page){

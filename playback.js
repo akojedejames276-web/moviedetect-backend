@@ -38,7 +38,7 @@ function source(value) {
   if(value?.type==='youtube' && allowedYoutube.test(value.id)) return {type:'youtube',id:value.id};
   const url=safeUrl(value?.url);
   if(url&&value.type==='provider')return {type:value.type,url};
-  if(url&&['mp4','hls'].includes(value.type))return {type:value.type,url,subtitles:subtitleTracks(value.subtitles)};
+  if(url&&['mp4','webm','hls'].includes(value.type))return {type:value.type,url,subtitles:subtitleTracks(value.subtitles)};
   return null;
 }
 function loadLibrary() {

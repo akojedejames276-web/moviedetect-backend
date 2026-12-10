@@ -1,5 +1,5 @@
 import { db } from './database.js';
-import { changeMembershipPause } from './billing.js';
+import { applyManualMembership,changeMembershipPause,verifyMembershipPayment } from './billing.js';
 import { getUser,playbackAgreementVersion,requirePlaybackAgreement } from './accounts.js';
 
 const adminEmails=new Set((process.env.MOVIEDETECT_ADMIN_EMAILS||'').toLowerCase().split(',').map(email=>email.trim()).filter(Boolean));
@@ -48,7 +48,13 @@ export async function adminApi(req,res,url,{json,readBody,catalog,integrations})
       return json(res,403,{error:'Open the dashboard to make changes.'});
     const body=await readBody(req);
     const {id,source,enabled,queue,resolved}=body||{};
-    if(view==='membership'&&typeof id==='string'&&typeof body.paused==='boolean'){
+    if(view==='manual-membership'){
+      const {status,...result}=await applyManualMembership(body||{},(tx,action,target)=>audit(tx,user.id,action,target));
+      return json(res,status,result);
+    }else if(view==='verify-payment'){
+      const {status,...result}=await verifyMembershipPayment(id,tx=>audit(tx,user.id,'Verified Monnify payment',id));
+      return json(res,status,result);
+    }else if(view==='membership'&&typeof id==='string'&&typeof body.paused==='boolean'){
       const result=await changeMembershipPause(id,body.paused,{onChange:tx=>audit(tx,user.id,body.paused?'Paused membership':'Resumed membership',id)});
       return json(res,result.status,result.membership?{saved:true}:{error:result.error});
     }else if(view==='account-suspension'&&Number.isSafeInteger(id)&&id>0&&typeof body.suspended==='boolean'){
@@ -118,12 +124,12 @@ export async function adminApi(req,res,url,{json,readBody,catalog,integrations})
           (SELECT 1 FROM admin_resolution WHERE queue='feedback' AND item_id=title_feedback.id)) AS pending`).get();
       const activity=await db.prepare('SELECT action,target,created FROM admin_activity ORDER BY created DESC,id DESC LIMIT 8').all();
       const proceeds=await db.prepare(`WITH amounts AS (
-        SELECT m.currency,m.sandbox,m.split,p.step,
+        SELECT m.currency,m.sandbox,m.split,p.step,CASE WHEN p.provider_id LIKE 'manual:%' THEN 1 ELSE 0 END AS manual,
           CASE WHEN m.term=3 THEN m.amount*3 ELSE m.amount END AS total
         FROM membership_payments p JOIN memberships m ON m.id=p.membership_id
-      ) SELECT currency,sandbox,COUNT(*) AS payments,
+      ) SELECT currency,sandbox,manual,COUNT(*) AS payments,
         SUM(CASE WHEN split=0 THEN total ELSE total/3 + CASE WHEN step<total%3 THEN 1 ELSE 0 END END) AS amount
-        FROM amounts GROUP BY currency,sandbox ORDER BY sandbox,currency`).all();
+        FROM amounts GROUP BY currency,sandbox,manual ORDER BY sandbox,currency,manual`).all();
       return json(res,200,{name:user.name,stats,activity,proceeds});
     }
     case 'accounts': {
@@ -139,10 +145,15 @@ export async function adminApi(req,res,url,{json,readBody,catalog,integrations})
       break;
     }
     case 'billing':
-      rows=await db.prepare(`SELECT m.id,u.email,m.plan,m.currency,m.split,m.paid,m.sandbox,m.started,
-        p.paused_at,(SELECT COUNT(*) FROM membership_payments WHERE membership_id=m.id) AS payments
+      rows=await db.prepare(`SELECT m.id,u.email,m.plan,m.currency,m.term,m.split,m.paid,m.sandbox,m.started,
+        CASE WHEN m.term=3 THEN m.amount*3 ELSE m.amount END AS total,
+        c.manual_reference,c.replaced_at,p.paused_at,(SELECT COUNT(*) FROM membership_payments WHERE membership_id=m.id) AS payments,
+        EXISTS(SELECT 1 FROM checkout_sessions cs WHERE cs.membership_id=m.id AND cs.step=m.paid AND cs.session_id LIKE 'md-%') AS checkout_pending
         FROM memberships m JOIN users u ON u.id=m.user_id LEFT JOIN membership_pauses p ON p.membership_id=m.id
-        WHERE LOWER(u.email) LIKE ? OR LOWER(m.id) LIKE ? ORDER BY m.started DESC,m.id DESC LIMIT 26 OFFSET ?`).all(match,match,offset);
+        LEFT JOIN membership_controls c ON c.membership_id=m.id
+        WHERE LOWER(u.email) LIKE ? OR LOWER(m.id) LIKE ? OR LOWER(c.manual_reference) LIKE ?
+        ORDER BY CASE WHEN c.manual_reference IS NOT NULL AND m.paid=0 AND c.replaced_at IS NULL THEN 0 ELSE 1 END,
+          m.started DESC,m.id DESC LIMIT 26 OFFSET ?`).all(match,match,match,offset);
       break;
     case 'catalog':
       rows=catalog().filter(item=>item.title.toLowerCase().includes(query)).slice(offset,offset+26)

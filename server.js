@@ -307,7 +307,7 @@ createServer(async (req,res) => {
       const country=playbackCountry(req.headers)||(/^[A-Z]{2}$/.test(requestedCountry)?requestedCountry:'US');
       if(kind==='title'&&!title)return json(res,404,{error:'Title not found.'});
       const skipped=new Set((url.searchParams.get('skip')||'').split(',').slice(0,16).filter(key=>/^[a-f0-9]{24}$/.test(key)));
-      const refresh=!ratingRequest&&skipped.size>0&&url.searchParams.get('retry')==='1';
+      const refresh=!ratingRequest&&url.searchParams.get('retry')==='1';
       const [result,disabled]=await Promise.all([
         findPlayback({kind,id,title,country,season,episode,headers:req.headers,refresh}),disabledPlaybackSources()
       ]);

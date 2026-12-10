@@ -7,7 +7,7 @@ export function matchCatalog(clue,titles) {
   const words = [...new Set(query.split(' ').filter(word => word.length > 2 && !stop.has(word)))];
   return titles.map(title => {
     const name = normalize(title.title);
-    const clues = normalize(title.clues);
+    const clues = normalize(title.clues || '');
     const corpus = new Set(normalize([title.title,title.description,title.cast,title.genre,title.year].join(' ')).split(' '));
     const keywords = new Set(clues.split(' '));
     const matched = words.filter(word => corpus.has(word) || keywords.has(word));

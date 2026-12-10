@@ -3,7 +3,7 @@ import { archivePlayback } from './archive-playback.js';
 import { commonsPlayback } from './commons-playback.js';
 import { researchQA,youtubeResearchUpload } from './research-film.js';
 import { alternateTitleStreams,configuredEpisodeStreams,verifiedProviderPages,findPlayback as savedPlayback } from './playback.js';
-import { imdbIdForTitle,tmdbIdForTitle,watchOptions } from './watch-options.js';
+import { imdbIdForTitle,tmdbIdForTitle,tmdbPlaybackRuntime,watchOptions } from './watch-options.js';
 import { streamingAvailabilitySources,streamingAvailabilityReady } from './streaming-availability.js';
 import { titleMetadata } from './omdb.js';
 import { episodeIdentity } from './tvmaze.js';
@@ -122,7 +122,9 @@ async function approvedYoutube(id){
 const youtubeSearchCache=new Map();
 async function playbackRuntime(title){
   if(!title||title.type==='tv')return null;
-  if(Number.isInteger(title.runtime))return title.runtime;
+  if(Number.isInteger(title.runtime)&&title.runtime>0)return title.runtime;
+  const tmdbRuntime=await tmdbPlaybackRuntime(title).catch(()=>null);
+  if(tmdbRuntime)return tmdbRuntime;
   const metadata=await titleMetadata(title);
   return Number(/^(\d+) min$/.exec(metadata?.runtime||'')?.[1])||null;
 }
@@ -278,13 +280,15 @@ async function collectPlayback({kind,id,title,country,season,episode}){
     const configured=configuredEpisodeStreams(id,season,episode);
     const identity=streamingAvailabilityReady||configured.length?
       episodeIdentity(title,season,episode).catch(()=>null):Promise.resolve(null);
+    const runtime=configured.length||youtubeKey?tmdbPlaybackRuntime(title,season,episode).catch(()=>null):Promise.resolve(null);
     const [approved,vidsrc,discovery]=await Promise.allSettled([
       approvedYoutube(episodeKey(id,season,episode)),vidsrcSource(kind,title,season,episode),
       episodeOffers(title,country,identity)
     ]);
     const offers=discovery.value||[];
     const items=rankPlayback([...configured,...(approved.value||[]),...playableProviderPages(pages,offers),nexstream,vidsrc.value]);
-    return {items,externalFree:offers.some(freeOffer),expectedDurationSeconds:(await identity)?.runtime*60||undefined,
+    const minutes=await runtime||(await identity)?.runtime;
+    return {items,externalFree:offers.some(freeOffer),expectedDurationSeconds:minutes?minutes*60:undefined,
       unavailable:[approved,discovery,vidsrc].some(result=>result.status==='rejected')};
   }
   const runtime=kind==='title'?playbackRuntime(title):Promise.resolve(null);
