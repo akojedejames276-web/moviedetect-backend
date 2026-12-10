@@ -41,8 +41,9 @@ export async function adminApi(req,res,url,{json,readBody,catalog,integrations})
   if(!user)return json(res,401,{error:'Sign in with an administrator account.'});
   if(!adminEmails.has(user.email.toLowerCase())||!user.verified_at)
     return json(res,403,{error:'A verified administrator account is required.'});
-  await adminSchema();
   const view=url.pathname.split('/').at(-1);
+  if(view==='access'&&req.method==='GET')return json(res,200,{allowed:true});
+  await adminSchema();
   if(req.method==='POST'){
     if(req.headers['x-moviedetect-admin']!=='1'||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))
       return json(res,403,{error:'Open the dashboard to make changes.'});

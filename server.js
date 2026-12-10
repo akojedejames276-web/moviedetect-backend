@@ -18,6 +18,7 @@ import { matchCatalog } from './matcher.js';
 import { adminApi,disabledPlaybackSources } from './admin.js';
 import { viewerApi } from './viewer.js';
 import { accountApi,getUser,playbackOnboarding } from './accounts.js';
+import { supabaseAuthReady } from './supabase-auth.js';
 import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices,subscriptionPrices } from './billing.js';
@@ -384,7 +385,8 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/health') return json(res,200,{ok:true});
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
-      supportContact,supportChannels,humanSiteKey,playbackTrial,researchQA,finderReady,nexstreamReady,vidsrcReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:monnifyReady,sandbox:!monnifyReady||monnifyTestMode
+      supportContact,supportChannels,humanSiteKey,playbackTrial,researchQA,finderReady,nexstreamReady,vidsrcReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:monnifyReady,sandbox:!monnifyReady||monnifyTestMode,
+      supabaseAuth:supabaseAuthReady
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {

@@ -2,6 +2,7 @@ import { indexedTitle } from './catalog-index.js';
 import { tvmazeCatalogTitle } from './tvmaze.js';
 import { verifyHuman } from './human-verification.js';
 import { firebaseIdentity,webConfig } from './firebase-service.js';
+import { supabasePasswordAuth } from './supabase-auth.js';
 import { db } from './database.js';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -50,6 +51,30 @@ async function beginSession(req,res,id) {
   const token = randomBytes(32).toString('hex');
   await db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(digest(token),id,Date.now()+lifetime);
   res.setHeader('Set-Cookie',cookie(token,lifetime/1000,req));
+}
+async function supabaseAccount({uid,email,name},current){
+  if(current&&current.email!==email)return null;
+  const linkConflict=new Error('Supabase identity link conflict');
+  return db.transaction(async tx=>{
+    const linked=await tx.prepare('SELECT u.id,u.email FROM supabase_accounts s JOIN users u ON u.id=s.user_id WHERE s.uid=?').get(uid);
+    if(linked)return linked.email===email?linked.id:null;
+    let account=await tx.prepare('SELECT id FROM users WHERE email=?').get(email);
+    if(account&&current?.id!==account.id)return null;
+    if(!account){
+      account=await tx.prepare('INSERT INTO users (email,name,salt,password) VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING id')
+        .get(email,name||'MovieDetect viewer',randomBytes(16).toString('hex'),randomBytes(64).toString('hex'));
+      if(!account)return null;
+    }
+    const link=await tx.prepare('INSERT INTO supabase_accounts (uid,user_id) VALUES (?,?) ON CONFLICT DO NOTHING RETURNING user_id')
+      .get(uid,account.id);
+    if(!link)throw linkConflict;
+    await tx.prepare('INSERT INTO account_profiles (user_id,verified_at) VALUES (?,?) ON CONFLICT (user_id) DO UPDATE SET verified_at=excluded.verified_at')
+      .run(account.id,new Date().toISOString());
+    return link.user_id;
+  }).catch(error=>{
+    if(error===linkConflict)return null;
+    throw error;
+  });
 }
 export async function accountApi(req,res,path,readBody,json,titles) {
   if(path==='/api/auth/firebase/config'&&req.method==='GET')return json(res,200,{config:webConfig||null});
@@ -237,11 +262,22 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     return json(res,201,{saved:true,delivered});
   }
   if (!['/api/auth/signup','/api/auth/signin'].includes(path)) return json(res,404,{error:'Not found'});
-  const {email,password,name}=accountFields;
+  const {email,password,name,provider}=accountFields;
   if (!validEmail(email) || typeof password!=='string' || password.length>128) return json(res,400,{error:'Enter a valid email address and password.'});
   const address=email.trim().toLowerCase();
-  if (path==='/api/auth/signup') {
-    if (typeof name!=='string' || !name.trim() || name.length>100 || password.length<8) return json(res,400,{error:'Enter your name and a password of at least eight characters.'});
+  const signup=path==='/api/auth/signup';
+  if(signup&&(typeof name!=='string'||!name.trim()||name.length>100||password.length<8))
+    return json(res,400,{error:'Enter your name and a password of at least eight characters.'});
+  if(provider==='supabase'){
+    const {status,identity,...result}=await supabasePasswordAuth({email:address,password,name:signup?name.trim():undefined,signup});
+    if(!identity)return json(res,status,result);
+    const userId=await supabaseAccount(identity,await getUser(req));
+    if(!userId)return json(res,409,{error:'To link an existing account, sign in to MovieDetect first and then sign in with Supabase using the same email.'});
+    if(await isSuspended(userId))return json(res,403,{error:'This MovieDetectAI account is suspended.'});
+    await beginSession(req,res,userId);
+    return json(res,200,{signedIn:true});
+  }
+  if (signup) {
     const salt=randomBytes(16).toString('hex');
     const hash=(await hashPassword(password,salt,64)).toString('hex');
     const result=await db.prepare('INSERT INTO users (email,name,salt,password) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id').get(address,name.trim(),salt,hash);

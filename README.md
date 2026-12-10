@@ -155,6 +155,26 @@ The embedded player receives the domain-locked key. MovieDetect no longer
 filters in-app playback sources by viewer country. The selected country
 still controls catalog discovery and provider listings.
 
+## Supabase Auth for MovieDetect
+
+Apply `migrations/supabase-accounts.sql` to the MovieDetect PostgreSQL database.
+SQLite creates the identity-link table locally. Set `MOVIEDETECT_SUPABASE_URL`
+and `MOVIEDETECT_SUPABASE_PUBLISHABLE_KEY` on the backend to expose the Supabase
+option on the sign-in and signup pages.
+
+In Supabase Auth, enable the email provider and Confirm email. Set the Site URL
+to the MovieDetect frontend and register its `/signin?provider=supabase` URL as
+an allowed redirect. Users confirm their email and then sign in with their
+Supabase password to get a MovieDetect session.
+
+An existing viewer can sign in to MovieDetect and choose **Link Supabase
+sign-in** in Profile. Signing in with the matching verified Supabase email
+links to the same viewer ID, which owns their watchlist and billing history.
+The web server checks the MovieDetect session before serving profile, library,
+watchlist, or admin pages. Admin access also requires the existing verified
+administrator allowlist. Deploy the backend before the frontend so the admin
+route can check the backend's access endpoint.
+
 ## Firebase for MovieDetect
 
 This integration targets the existing `moviedetectai` Firebase project. Register a
