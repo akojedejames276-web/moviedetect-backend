@@ -11,16 +11,44 @@ const projectOrigin=(()=>{
 })();
 export const supabaseAuthReady=Boolean(projectOrigin&&baseUrl&&/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey||''));
 
-async function authRequest(path,{body,token}={}){
+async function authRequest(path,{body,token,method=body?'POST':'GET'}={}){
   const headers={Accept:'application/json',apikey:publishableKey};
   if(body)headers['Content-Type']='application/json';
   if(token)headers.Authorization='Bearer '+token;
   const response=await fetch(projectOrigin+'/auth/v1/'+path,{
-    method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,
+    method,headers,body:body?JSON.stringify(body):undefined,
     redirect:'error',signal:AbortSignal.timeout(6000)
   });
   if(response.status===429||response.status>=500)throw new Error('Supabase Auth is temporarily unavailable');
-  return {ok:response.ok,result:await response.json()};
+  return {ok:response.ok,result:await response.json().catch(()=>({}))};
+}
+
+const pkceChallenge=verifier=>createHash('sha256').update(verifier).digest('base64url');
+const recoveryUnavailable={status:503,error:'Supabase password recovery is temporarily unavailable.'};
+const invalidRecovery={status:400,error:'This recovery link is invalid or has expired. Request a new link in this browser.'};
+
+export async function startSupabaseRecovery(email){
+  if(!supabaseAuthReady)return recoveryUnavailable;
+  const verifier=randomBytes(32).toString('base64url');
+  const redirect=new URLSearchParams({redirect_to:baseUrl+'/reset-password?provider=supabase'});
+  try{
+    const {ok}=await authRequest('recover?'+redirect,{body:{email,
+      code_challenge:pkceChallenge(verifier),code_challenge_method:'s256'}});
+    return ok?{status:200,verifier}:recoveryUnavailable;
+  }catch{return recoveryUnavailable;}
+}
+
+export async function completeSupabaseRecovery({code,verifier,password}){
+  if(!supabaseAuthReady)return recoveryUnavailable;
+  if(typeof code!=='string'||!/^[A-Za-z0-9_-]{16,128}$/.test(code)||
+    typeof verifier!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(verifier))return invalidRecovery;
+  try{
+    const {ok,result}=await authRequest('token?grant_type=pkce',{body:{auth_code:code,code_verifier:verifier}});
+    if(!ok||typeof result.access_token!=='string'||!result.access_token)return invalidRecovery;
+    const update=await authRequest('user',{method:'PUT',token:result.access_token,body:{password}});
+    if(!update.ok)return {status:400,error:'Supabase could not accept that password. Request a new link and choose a different password.'};
+    return {status:200,reset:true,uid:update.result.id};
+  }catch{return recoveryUnavailable;}
 }
 
 let authSettings;
@@ -43,7 +71,7 @@ export async function supabasePasswordAuth({email,password,name,signup}){
     if(!await confirmationEnabled())return {status:503,error:'Supabase email confirmation is unavailable.'};
     if(signup){
       // Email confirmation returns to sign-in. MovieDetect creates its session after password sign-in.
-      const codeChallenge=createHash('sha256').update(randomBytes(32).toString('base64url')).digest('base64url');
+      const codeChallenge=pkceChallenge(randomBytes(32).toString('base64url'));
       const redirect=new URLSearchParams({redirect_to:baseUrl+'/signin?provider=supabase'});
       const {ok}=await authRequest('signup?'+redirect,{body:{
         email,password,data:{name},code_challenge:codeChallenge,code_challenge_method:'s256'

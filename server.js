@@ -378,7 +378,7 @@ createServer(async (req,res) => {
       } catch{return json(res,502,{error:'Unable to transcribe the recording. Try a shorter recording or text.'});}
     }
     if(req.method==='POST'&&['/api/auth/signup','/api/auth/signin'].includes(path)&&limited(req,path,20))return json(res,429,{error:'Too many account attempts. Try again shortly.'});
-    if(req.method==='POST' && ['/api/auth/firebase/session','/api/auth/recover','/api/auth/profile','/api/auth/verification/request','/api/auth/playback-agreement'].includes(path) && limited(req,path,45))return json(res,429,{error:'Too many requests. Try again shortly.'});
+    if(req.method==='POST' && ['/api/auth/firebase/session','/api/auth/recover','/api/auth/reset','/api/auth/profile','/api/auth/verification/request','/api/auth/playback-agreement'].includes(path) && limited(req,path,45))return json(res,429,{error:'Too many requests. Try again shortly.'});
     if(req.method==='POST'&&path==='/api/title-feedback'&&limited(req,path,12))
       return json(res,429,{error:'Too many feedback submissions. Try again shortly.'});
     if (path.startsWith('/api/auth/') || ['/api/watchlist','/api/contact','/api/title-feedback'].includes(path)) return await accountApi(req,res,path,readBody,json,[...titles,...homeTitles()]);

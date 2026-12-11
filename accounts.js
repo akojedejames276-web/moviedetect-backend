@@ -2,7 +2,7 @@ import { indexedTitle } from './catalog-index.js';
 import { tvmazeCatalogTitle } from './tvmaze.js';
 import { verifyHuman } from './human-verification.js';
 import { firebaseIdentity,webConfig } from './firebase-service.js';
-import { supabasePasswordAuth } from './supabase-auth.js';
+import { startSupabaseRecovery,completeSupabaseRecovery,supabasePasswordAuth } from './supabase-auth.js';
 import { db } from './database.js';
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -10,7 +10,8 @@ import { baseUrl,emailReady,sendEmail,supportReady } from './integrations.js';
 const hashPassword = promisify(scrypt);
 const digest = token => createHash('sha256').update(token).digest('hex');
 const cookieName = 'moviedetect_session';
-const tokenFrom = req => req.headers.cookie?.split(';').map(value=>value.trim()).find(value=>value.startsWith(cookieName+'='))?.slice(cookieName.length+1);
+const recoveryCookieName='moviedetect_supabase_recovery';
+const tokenFrom = (req,name=cookieName) => req.headers.cookie?.split(';').map(value=>value.trim()).find(value=>value.startsWith(name+'='))?.slice(name.length+1);
 const lifetime = 7*86400000;
 const validEmail = value => typeof value==='string' && value.length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 function validAvatar(value){
@@ -44,6 +45,7 @@ export async function getUser(req) {
     .get(digest(token),Date.now())) || null;
 }
 const cookie = (value,age,req) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${req.headers['x-forwarded-proto']==='https'?' ; Secure':''}`;
+const recoveryCookie=(value,age,req)=>`${recoveryCookieName}=${value}; Path=/api/auth/reset; HttpOnly; SameSite=Strict; Max-Age=${age}${req.headers['x-forwarded-proto']==='https'?'; Secure':''}`;
 async function beginSession(req,res,id) {
   const oldToken = tokenFrom(req);
   if (oldToken) await db.prepare('DELETE FROM sessions WHERE token=?').run(digest(oldToken));
@@ -208,10 +210,18 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     return json(res,200,{saved:result});
   }
   if(path==='/api/auth/recover'){
-    if(!emailReady || !baseUrl)return json(res,503,{error:'Recovery email has not been configured.'});
-    const {email}=await readBody(req);
+    const {email,provider}=await readBody(req);
     if(!validEmail(email))return json(res,400,{error:'Enter a valid email address.'});
-    const user=await db.prepare('SELECT id,email FROM users WHERE email=?').get(email.trim().toLowerCase());
+    const address=email.trim().toLowerCase();
+    if(provider==='supabase'){
+      if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected a JSON request.'});
+      const {status,verifier,error}=await startSupabaseRecovery(address);
+      if(!verifier)return json(res,status,{error});
+      res.setHeader('Set-Cookie',recoveryCookie(verifier,3600,req));
+      return json(res,200,{requested:true});
+    }
+    if(!emailReady || !baseUrl)return json(res,503,{error:'Recovery email has not been configured.'});
+    const user=await db.prepare('SELECT id,email FROM users WHERE email=?').get(address);
     if(user){
       const recent=await db.prepare('SELECT 1 FROM recovery WHERE user_id=? AND expires>?').get(user.id,Date.now()+29*60000);
       if(!recent){
@@ -224,8 +234,20 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     return json(res,200,{requested:true});
   }
   if(path==='/api/auth/reset'){
-    const {token,password}=await readBody(req);
-    if(!/^[a-f0-9]{64}$/.test(token || '') || typeof password!=='string' || password.length<8 || password.length>128)return json(res,400,{error:'Use a valid recovery link and at least eight characters.'});
+    const {token,password,provider}=await readBody(req);
+    if(typeof password!=='string'||password.length<8||password.length>128)return json(res,400,{error:'Use a valid recovery link and at least eight characters.'});
+    if(provider==='supabase'){
+      if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected a JSON request.'});
+      const {status,uid,...result}=await completeSupabaseRecovery({code:token,verifier:tokenFrom(req,recoveryCookieName),password});
+      if(result.reset){
+        res.setHeader('Set-Cookie',recoveryCookie('',0,req));
+        if(typeof uid==='string'&&/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(uid)){
+          await db.prepare('DELETE FROM sessions WHERE user_id=(SELECT user_id FROM supabase_accounts WHERE uid=?)').run(uid.toLowerCase());
+        }
+      }
+      return json(res,status,result);
+    }
+    if(!/^[a-f0-9]{64}$/.test(token || ''))return json(res,400,{error:'Use a valid recovery link and at least eight characters.'});
     const key=digest(token);
     if(!await db.prepare('SELECT 1 FROM recovery WHERE token=? AND expires>?').get(key,Date.now()))return json(res,400,{error:'That recovery link has expired or has already been used.'});
     const salt=randomBytes(16).toString('hex');
