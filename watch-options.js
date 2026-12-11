@@ -154,8 +154,11 @@ export async function watchOptions(title,country,{includeLogos=true,language='en
   }
   const sources=[...sourcesByOffer.values()];
   const link=tmdbLink||sources[0]?.url||null;
-  if(!link&&((tmdbToken&&tmdb.status==='rejected')||(watchmodeKey&&watchmode.status==='rejected')||
-    (streamingAvailabilityReady&&availability.status==='rejected')))
+  // A successful TMDB response covers the market even when it contains no offers.
+  // Supplementary feeds may reject markets outside their coverage.
+  const lookupSucceeded=tmdbToken?tmdb.status==='fulfilled':
+    (watchmodeKey&&watchmode.status==='fulfilled')||(streamingAvailabilityReady&&availability.status==='fulfilled');
+  if(!link&&!lookupSucceeded)
     throw new Error('Regional provider lookup unavailable');
   return {configured:true,available:Boolean(link),groups,link,tmdbLink,sources,logos};
 }

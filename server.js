@@ -7,7 +7,9 @@ import { sportsHighlights } from './sports-highlights.js';
 import { episodeSchedule,tvmazePremiumStatus,upcomingTvmazeShows,tvmazeCatalogTitle } from './tvmaze.js';
 import { omdbReady,titleMetadata } from './omdb.js';
 import { streamingAvailabilityReady,streamingAvailabilitySources } from './streaming-availability.js';
-import { discoverCatalog,homeFeed,findHomeTitle,homeTitles,lookupMovie,movieReference } from './home-feed.js';
+import { discoverCatalog,homeFeed,findHomeTitle,homeTitles,lookupMovie,movieReference,usesTmdbDiscovery } from './home-feed.js';
+import { tmdbReady } from './tmdb-client.js';
+import { titleExtras,seasonEpisodes,personDetails,searchTmdb,catalogProviders } from './tmdb-enrichment.js';
 import { commonsFilm,isCommonsTitle } from './commons-playback.js';
 import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles,nexstreamReady,vidsrcReady,streamWithProgress } from './playback-finder.js';
 import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
@@ -199,6 +201,7 @@ createServer(async (req,res) => {
       if(limited(req,path,60))return json(res,429,{error:'Try again in a minute.'});
       try{
         const params=url.searchParams;
+        if(usesTmdbDiscovery(params))return json(res,200,await discoverCatalog(params));
         const kind=params.get('type')==='tv'?'tv':'movie';
         const indexPage=Math.min(500,Math.max(1,parseInt(params.get('page'),10)||1));
         const results=await searchIndex({kind,query:(params.get('q')||'').slice(0,150),
@@ -209,6 +212,43 @@ createServer(async (req,res) => {
         return json(res,200,await discoverCatalog(params));
       }
       catch{return json(res,503,{error:'The extended catalog is temporarily unavailable.'});}
+    }
+    if(req.method==='GET'&&['/api/catalog/search','/api/catalog/providers','/api/catalog/person','/api/catalog/title','/api/catalog/season'].includes(path)){
+      if(limited(req,path,90))return json(res,429,{error:'Try again in a minute.'});
+      if(!tmdbReady)return json(res,503,{error:'TMDB catalog is unavailable.'});
+      const params=url.searchParams;
+      const language=params.get('language');
+      try{
+        if(path==='/api/catalog/search'){
+          const q=(params.get('q')||'').trim();
+          const scope=params.get('scope')||'all';
+          const page=Math.min(500,Math.max(1,parseInt(params.get('page'),10)||1));
+          if(!q||q.length>150||!['all','movie','tv','person'].includes(scope))
+            return json(res,400,{error:'Enter a valid search query.'});
+          return json(res,200,await searchTmdb({q,scope,page,language}));
+        }
+        if(path==='/api/catalog/providers'){
+          const type=params.get('type');
+          const market=params.get('market')||'';
+          if(!['movie','tv'].includes(type)||!/^[A-Z]{2}$/.test(market))
+            return json(res,400,{error:'Choose a title type and viewing market.'});
+          return json(res,200,{providers:await catalogProviders(type,market,language)});
+        }
+        const id=params.get('id')||'';
+        if(path==='/api/catalog/person'){
+          if(!/^[1-9]\d{0,11}$/.test(id))return json(res,400,{error:'Choose a valid person.'});
+          const person=await personDetails(id,language);
+          return person?json(res,200,{person}):json(res,404,{error:'Person not found.'});
+        }
+        if(!/^[a-z0-9-]{1,80}$/.test(id))return json(res,400,{error:'Choose a valid title.'});
+        const title=await catalogTitle(id);
+        if(!title)return json(res,404,{error:'Title not found.'});
+        if(path==='/api/catalog/title')return json(res,200,{details:await titleExtras(title,language)});
+        const season=params.get('season')||'';
+        if(title.type!=='tv'||!/^\d{1,3}$/.test(season))return json(res,400,{error:'Choose a valid season.'});
+        const data=await seasonEpisodes(title,Number(season),language);
+        return data?json(res,200,{season:data}):json(res,404,{error:'Season not found.'});
+      }catch{return json(res,503,{error:'TMDB catalog is temporarily unavailable.'});}
     }
     if(req.method==='GET'&&path==='/api/schedule/upcoming'){
       if(limited(req,path,60))return json(res,429,{error:'Try again in a minute.'});
@@ -386,7 +426,7 @@ createServer(async (req,res) => {
     if (req.method === 'GET' && path === '/api/app/capabilities') return json(res,200,{
       search:{text:{enabled:true},voice:{enabled:true},image:{enabled:true},video:{enabled:true},audio:{enabled:aiReady},face:{enabled:false}},
       supportContact,supportChannels,humanSiteKey,playbackTrial,researchQA,finderReady,nexstreamReady,vidsrcReady,ai:aiReady,watchProviders:providerReady,episodeListings:streamingAvailabilityReady,omdb:omdbReady,email:Boolean(emailReady&&baseUrl),supportEmail:supportReady,hostedPayments:monnifyReady,sandbox:!monnifyReady||monnifyTestMode,
-      supabaseAuth:supabaseAuthReady
+      supabaseAuth:supabaseAuthReady,tmdbCatalog:tmdbReady
     });
     if (req.method === 'GET' && path === '/api/events/live') {const results=listEvents();return json(res,200,{results,setupRequired:!results.length});}
     if (req.method === 'GET' && /^\/api\/(movies|tv)\/[^/]+$/.test(path)) {

@@ -1,5 +1,6 @@
 import { titles } from './catalog.js';
 import { catalogIdForTmdb,findTitlePreview } from './watch-options.js';
+import { tmdbJson,tmdbImage as image,tmdbLanguage } from './tmdb-client.js';
 
 const token=process.env.MOVIEDETECT_TMDB_TOKEN;
 const genreNames={28:'Action',12:'Adventure',16:'Animation',35:'Comedy',80:'Crime',18:'Drama',
@@ -16,9 +17,6 @@ function monthOffset(date,offset){
   copy.setUTCDate(Math.min(day,last));
   return copy.toISOString().slice(0,10);
 }
-
-const image=(file,size)=>/^\/[A-Za-z0-9]+\.(jpg|png|webp)$/.test(file||'')?
-  'https://image.tmdb.org/t/p/'+size+file:undefined;
 
 export function normalize(movie){
   if(!Number.isSafeInteger(movie.id)||movie.adult||!movie.title||!/^\d{4}-\d{2}-\d{2}$/.test(movie.release_date||''))return null;
@@ -150,6 +148,16 @@ export async function findHomeTitle(id){
 }
 export function homeTitles(){return [...currentTitles.values()];}
 
+export function rememberCatalogTitles(titles){
+  for(const title of titles)currentTitles.set(title.id,title);
+  while(currentTitles.size>1200)currentTitles.delete(currentTitles.keys().next().value);
+}
+
+export function usesTmdbDiscovery(params){
+  return ['nowPlaying','runtimeMin','originalLanguage','offer','provider'].some(key=>params.has(key))||
+    ['popular','top'].includes(params.get('sort'));
+}
+
 export async function discoverCatalog(params){
   if(!token)return {results:[],nextPage:null};
   const tv=params.get('type')==='tv';
@@ -160,9 +168,12 @@ export async function discoverCatalog(params){
   const genre=params.get('genre')||'';
   const country=params.get('country')||'';
   const rating=Number(params.get('rating'))||0;
-  const sort=params.get('sort')==='az'?(tv?'name.asc':'title.asc'):(tv?'first_air_date.desc':'primary_release_date.desc');
+  const order=params.get('sort');
+  const sorts={az:tv?'name.asc':'title.asc',popular:'popularity.desc',top:'vote_average.desc'};
+  const sort=Object.hasOwn(sorts,order)?sorts[order]:(tv?'first_air_date.desc':'primary_release_date.desc');
   const genreId=tv&&genre==='Sci-fi'?'10765':Object.keys(genreNames).find(key=>genreNames[key]===genre);
   const query=new URLSearchParams({include_adult:'false',page:String(page)});
+  const advanced=usesTmdbDiscovery(params);
   if(q){
     query.set('query',q);
     if(/^\d{4}$/.test(year))query.set(tv?'first_air_date_year':'year',year);
@@ -172,13 +183,32 @@ export async function discoverCatalog(params){
     if(genreId)query.set('with_genres',genreId);
     if(/^[A-Z]{2}$/.test(country))query.set('with_origin_country',country);
     if(rating>0&&rating<=10)query.set('vote_average.gte',String(rating));
+    if(order==='top')query.set('vote_count.gte','100');
+    if(advanced){
+      query.set('language',tmdbLanguage(params.get('language')));
+      const market=params.get('market')||'';
+      const runtime=params.get('runtimeMin')||'';
+      const originalLanguage=params.get('originalLanguage')||'';
+      const offer=params.get('offer');
+      const provider=params.get('provider')||'';
+      if(!tv&&params.get('nowPlaying')==='1'&&/^[A-Z]{2}$/.test(market)){
+        const today=new Date(), start=new Date(today.getTime()-28*86400000);
+        query.set('region',market);
+        query.set('with_release_type','2|3');
+        query.set('release_date.gte',start.toISOString().slice(0,10));
+        query.set('release_date.lte',today.toISOString().slice(0,10));
+      }
+      if(/^[1-9]\d{0,2}$/.test(runtime))query.set('with_runtime.gte',runtime);
+      if(/^[a-z]{2}$/.test(originalLanguage))query.set('with_original_language',originalLanguage);
+      if(/^[A-Z]{2}$/.test(market)){
+        if(['flatrate','free','ads','rent','buy'].includes(offer))query.set('with_watch_monetization_types',offer);
+        if(/^[1-9]\d{0,7}$/.test(provider))query.set('with_watch_providers',provider);
+        if(query.has('with_watch_monetization_types')||query.has('with_watch_providers'))query.set('watch_region',market);
+      }
+    }
   }
-  const response=await fetch('https://api.themoviedb.org/3/'+(q?'search/':'discover/')+type+'?'+query,{
-    headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:AbortSignal.timeout(5000)
-  });
-  if(!response.ok)throw new Error('TMDb catalog unavailable');
-  const data=await response.json();
-  const candidates=(data.results||[]).filter(item=>
+  const data=await tmdbJson('/'+(q?'search/':'discover/')+type,query,5*60000);
+  const candidates=(data?.results||[]).filter(item=>
     (!genre||item.genre_ids?.includes(Number(genreId)))&&(!rating||item.vote_average>=rating));
   const matching=q&&country?await Promise.all(candidates.map(async item=>{
     if(item.origin_country?.includes(country))return item;
@@ -191,7 +221,6 @@ export async function discoverCatalog(params){
   })):candidates;
   const results=matching.filter(Boolean).map(tv?normalizeShow:normalize).filter(Boolean);
   if(q)results.sort((a,b)=>params.get('sort')==='az'?a.title.localeCompare(b.title):b.year-a.year||a.title.localeCompare(b.title));
-  for(const title of results)currentTitles.set(title.id,title);
-  while(currentTitles.size>1200)currentTitles.delete(currentTitles.keys().next().value);
-  return {results,nextPage:page<Math.min(500,data.total_pages||0)?page+1:null};
+  rememberCatalogTitles(results);
+  return {results,nextPage:page<Math.min(500,data?.total_pages||0)?page+1:null};
 }

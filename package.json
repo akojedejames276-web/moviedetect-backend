@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
+    "test": "node --test",
     "check": "node --check server.js && node --check billing.js && node --check accounts.js && node --check supabase-auth.js && node --check admin.js"
   },
   "dependencies": {
