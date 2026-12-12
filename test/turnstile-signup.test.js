@@ -39,4 +39,9 @@ test('Firebase signup checks the Turnstile token before Firebase creates the acc
   assert.equal((await check({provider:'firebase',humanToken:'fixture-token'})).status,400);
   verification={success:true,action:'signup',hostname:'other.example'};
   assert.equal((await check({provider:'firebase',humanToken:'fixture-token'})).status,400);
+
+  process.env.MOVIEDETECT_TURNSTILE_SITE_KEY='0x'+'x'.repeat(33);
+  const invalidConfig=await import('../human-verification.js?invalid-site-key');
+  assert.equal(invalidConfig.humanSiteKey,null);
+  await assert.rejects(invalidConfig.verifyHuman('fixture-token','signup'),/misconfigured/);
 });
