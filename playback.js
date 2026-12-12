@@ -1,7 +1,6 @@
 import { commonsFilm } from './commons-playback.js';
 import { researchFilm,resolveResearchFilm } from './research-film.js';
 import { readFileSync } from 'node:fs';
-import { openFilms } from './open-films.js';
 
 export const playbackTrial=process.env.MOVIEDETECT_PLAYBACK_TRIAL==='1';
 
@@ -54,7 +53,8 @@ function loadLibrary() {
     }),
     providerPages:(config.providerPages||[]).flatMap(item=>{
       const url=safeUrl(item?.url);
-      if(!url||item.embedVerified!==true||!/^[a-z0-9-]{1,80}$/.test(item.id)||
+      const youtube=url&&/(?:^|\.)(?:youtube(?:-nocookie)?\.com|youtu\.be)$/.test(new URL(url).hostname);
+      if(!url||youtube||item.embedVerified!==true||!/^[a-z0-9-]{1,80}$/.test(item.id)||
         typeof item.provider!=='string'||!item.provider.trim())return [];
       const episodic=item.season!==undefined||item.episode!==undefined;
       if(episodic&&(!Number.isSafeInteger(item.season)||item.season<0||
@@ -81,11 +81,6 @@ function loadLibrary() {
 function qualityHeight(value){return Number.isInteger(value)&&value>=144&&value<=4320?value:0;}
 function parseAccess(value,fallback) {return value==='free'||plans.has(value)?value:fallback;}
 const library=loadLibrary();
-for(const {id,videoId} of [{id:'bunny',videoId:'YE7VzlLtp-4'},...openFilms]){
-  if(!library.titles.some(item=>item.id===id)){
-    library.titles.push({id,stream:{type:'youtube',id:videoId},access:'free',countries:null});
-  }
-}
 library.titles.push({id:'tears-of-steel',stream:{type:'webm',url:'https://media.xiph.org/tearsofsteel/tears_of_steel_1080p.webm'},
   access:'free',countries:null,qualityHeight:800});
 const isoNow=()=>new Date().toISOString();
@@ -106,7 +101,7 @@ export function configuredEpisodeStreams(id,season,episode){
 export function alternateTitleStreams(id){return library.titles.filter(item=>item.id===id).slice(1);}
 export function hasLicensedTitles(){return library.titles.length>0;}
 export function availableTitleIds(){
-  return [...new Set([...library.titles.map(item=>item.id),commonsFilm.id,researchFilm.id])];
+  return [...new Set([...library.titles.filter(item=>item.stream.type!=='youtube').map(item=>item.id),commonsFilm.id,researchFilm.id])];
 }
 export async function findPlayback(kind,id){
   if(kind==='title'&&id===researchFilm.id){

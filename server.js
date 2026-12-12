@@ -10,9 +10,9 @@ import { streamingAvailabilityReady,streamingAvailabilitySources } from './strea
 import { discoverCatalog,homeFeed,findHomeTitle,homeTitles,lookupMovie,movieReference,usesTmdbDiscovery } from './home-feed.js';
 import { tmdbReady } from './tmdb-client.js';
 import { titleExtras,seasonEpisodes,personDetails,searchTmdb,catalogProviders } from './tmdb-enrichment.js';
-import { commonsFilm,isCommonsTitle } from './commons-playback.js';
-import { findPlayback,finderReady,researchYoutubeStatus,sourceKey,rankYoutubeTitles,nexstreamReady,vidsrcReady,streamWithProgress } from './playback-finder.js';
-import { researchQA,researchFilm,youtubeResearchFilm,youtubeResearchUpload } from './research-film.js';
+import { commonsFilm } from './commons-playback.js';
+import { findPlayback,finderReady,sourceKey,nexstreamReady,vidsrcReady,streamWithProgress } from './playback-finder.js';
+import { researchQA,researchFilm } from './research-film.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash,timingSafeEqual } from 'node:crypto';
@@ -24,7 +24,7 @@ import { supabaseAuthReady } from './supabase-auth.js';
 import { titles, prices, plans } from './catalog.js';
 import { aiRank,aiReady,baseUrl,emailReady,supportReady,transcribe } from './integrations.js';
 import { billingApi,accessGranted,getQuote,validPlan,premiumPrices,subscriptionPrices } from './billing.js';
-import { tmdbIdForTitle,providerReady,watchOptions,regionalFreeMovies,findTitlePreview,regionalTrending } from './watch-options.js';
+import { tmdbIdForTitle,providerReady,watchOptions,findTitlePreview,regionalTrending } from './watch-options.js';
 import { listEvents,availableTitleIds,resolvePlayback,playbackTrial,playbackCountry } from './playback.js';
 
 const matcherSource=await readFile(new URL('./matcher.js',import.meta.url));
@@ -148,49 +148,16 @@ createServer(async (req,res) => {
       if(limited(req,path,65))return json(res,429,{error:'Try again in a minute.'});
       const page=Number(url.searchParams.get('page')||1);
       if(!Number.isSafeInteger(page)||page<1)return json(res,400,{error:'Choose a valid results page.'});
-      const youtubeOnly=url.searchParams.get('scope')==='youtube';
-      const inAppOnly=url.searchParams.get('scope')==='in-app'||youtubeOnly;
-      const trial=playbackTrial&&url.searchParams.get('scope')==='trial';
-      const youtube=researchQA&&page===1?researchYoutubeStatus(req.headers):null;
-      const local=(page===1?titles:[]).filter(title=>title.type!=='tv').flatMap(title=>{
-        if(title.id===commonsFilm.id||title.id===researchFilm.id)return [{id:title.id,title:title.title,year:title.year,
-          genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,kind:'in-app',
-          provider:title.id===commonsFilm.id?'Wikimedia Commons':'Internet Archive'}];
+      if(url.searchParams.get('scope')==='youtube')return json(res,200,{country,movies:[],nextPage:null});
+      const local=(page===1?titles:[]).flatMap(title=>{
         const stream=resolvePlayback('title',title.id);
-        if(stream?.access==='free'){
-          const movie={id:title.id,title:title.title,year:title.year,genre:title.genre,productionCountries:title.productionCountries,rating:title.rating,description:title.description};
-          if(trial&&stream.stream.type==='provider'){
-            return [{...movie,kind:'external',provider:'official provider',url:stream.stream.url}];
-          }
-          const videoId=stream.stream.type==='youtube'?stream.stream.id:title.youtubeVideoId;
-          const providers=[
-            ...(videoId?['YouTube']:[]),...(isCommonsTitle(title.id)?['Wikimedia Commons']:[]),
-            ...(title.id==='tears-of-steel'?['Xiph.org']:[]),
-            ...(stream.stream.type==='hls'||stream.stream.type==='mp4'?['Direct stream']:[])
-          ];
-          return [{...movie,kind:'in-app',provider:providers[0],providers,videoId}];
-        }
-        if(inAppOnly)return [];
-        const provider=title.freeProvider;
-        return provider?.market===country?[{id:title.id,title:title.title,year:title.year,kind:'external',
-          provider:provider.name,url:provider.url,method:'Free'}]:[];
+        if(title.type==='tv'||stream?.stream.type==='youtube')return [];
+        if(title.id!==commonsFilm.id&&title.id!==researchFilm.id&&
+          (!stream||stream.stream.type==='provider'||(stream.access!=='free'&&!freeCatalogTitle(title))))return [];
+        const {id,year,genre,rating,posterUrl,description,productionCountries}=title;
+        return [{id,title:title.title,year,genre,rating,poster:posterUrl,description,productionCountries,kind:'in-app'}];
       });
-      if((await youtube)?.status==='verified'){
-        const {id,title,year}=youtubeResearchFilm;
-        const videoId=youtubeResearchUpload.videoId;
-        local.unshift({id,title,year,genre:youtubeResearchFilm.genre,productionCountries:youtubeResearchFilm.productionCountries,kind:'in-app',provider:'YouTube',videoId,
-          poster:'https://i.ytimg.com/vi/'+videoId+'/hqdefault.jpg'});
-      }
-      const publicMovie=({videoId,...movie})=>movie;
-      if(inAppOnly){
-        const selected=youtubeOnly?await rankYoutubeTitles(local.filter(movie=>movie.provider==='YouTube')):local;
-        if(youtubeOnly)selected.sort((a,b)=>Number(b.year===2020)-Number(a.year===2020));
-        return json(res,200,{country,movies:selected.map(publicMovie),nextPage:null});
-      }
-      const {items,nextPage}=await regionalFreeMovies(country,page);
-      const external=items.filter(item=>!local.some(title=>title.title.toLowerCase()===item.title.toLowerCase()));
-      const matches=[...local,...external.map(item=>({...item,kind:'external'}))];
-      return json(res,200,{country,movies:matches.map(publicMovie),nextPage});
+      return json(res,200,{country,movies:local,nextPage:null});
     }
     if(req.method==='GET'&&/^\/api\/movies\/(?:tmdb-tv|tvmaze)-\d{1,12}$/.test(path)){
       if(limited(req,path,45))return json(res,429,{error:'Try again in a minute.'});
@@ -309,10 +276,7 @@ createServer(async (req,res) => {
       return json(res,429,{error:'Try again in a minute.'});
     if(path==='/api/viewer'||path.startsWith('/api/viewer/'))return await viewerApi(req,res,path,readBody,json);
     if(path.startsWith('/api/billing/'))return await billingApi(req,res,path,readBody,readRaw,json);
-    if(researchQA&&req.method==='GET'&&path==='/api/research/youtube-status'){
-      if(limited(req,path,15))return json(res,429,{error:'Try again in a minute.'});
-      return json(res,200,await researchYoutubeStatus(req.headers));
-    }
+
     if(req.method==='GET'&&path==='/api/playback-availability'){
       const kind=url.searchParams.get('kind')==='event'?'event':'title';
       const ids=[...new Set((url.searchParams.get('ids')||'').split(','))];
@@ -322,7 +286,7 @@ createServer(async (req,res) => {
       const disabled=await disabledPlaybackSources();
       const results=await Promise.all(ids.map(async id=>{
         const saved=resolvePlayback(kind,id);
-        if(!saved||saved.stream.type==='provider'||disabled.has(saved.stream.type))return [id,'unchecked'];
+        if(!saved||saved.stream.type==='provider'||(kind==='title'&&saved.stream.type==='youtube')||disabled.has(saved.stream.type))return [id,'unchecked'];
         if(kind==='title'&&!user)return [id,'unchecked'];
         const freeWithAccount=saved.access==='movies'&&kind==='title'&&freeCatalogTitle(await catalogTitle(id));
         return [id,freeWithAccount||await accessGranted(user,saved.access)?'available':'membership'];
@@ -353,7 +317,7 @@ createServer(async (req,res) => {
         findPlayback({kind,id,title,country,season,episode,headers:req.headers,refresh}),disabledPlaybackSources()
       ]);
       const freeWithAccount=Boolean(user&&freeCatalogTitle(title));
-      const items=result.items.filter(item=>!disabled.has(item.stream.type)).map(item=>
+      const items=result.items.filter(item=>!disabled.has(item.stream.type)&&(kind==='event'||item.stream.type!=='youtube')).map(item=>
         freeWithAccount&&item.access==='movies'?{...item,access:'free'}:item);
       if(!items.length){
         const error=result.externalFree?'A free listing exists, but there is no verified in-app stream for this title.':

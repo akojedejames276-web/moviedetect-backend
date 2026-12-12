@@ -1,6 +1,5 @@
 import { commonsFilm } from './commons-playback.js';
-import { researchQA,researchFilm,youtubeResearchFilm } from './research-film.js';
-import { openFilms } from './open-films.js';
+import { researchFilm } from './research-film.js';
 import extraShows from './show-catalog.json' with { type:'json' };
 import { extraMovies } from './movie-catalog.js';
 
@@ -13,7 +12,6 @@ export const titles = [
   { id:'avatar', title:'Avatar: The Way of Water', year:2022, genre:'Adventure', cast:'Sam Worthington, Zoe Saldaña', description:'Jake Sully and Neytiri protect their family as an old threat returns to Pandora.', clues:'blue aliens pandora underwater ocean na vi' },
   { id:'interstellar', title:'Interstellar', year:2014, genre:'Sci-fi', cast:'Matthew McConaughey, Anne Hathaway', description:'A team of explorers ventures beyond the solar system in search of a new home.', clues:'black hole wormhole bookshelf tesseract water planet daughter time dilation' },
   { id:'spider', title:'Spider-Man: Across the Spider-Verse', year:2023, genre:'Animation', cast:'Shameik Moore, Hailee Steinfeld', description:'Miles Morales crosses the multiverse and meets a society of Spider-People.', clues:'miles morales gwen multiverse spider society' },
-  { id:'bunny', title:'Big Buck Bunny', year:2008, genre:'Animation', cast:'Blender Foundation', description:'A gentle giant confronts three mischievous woodland creatures in this open animated short.', clues:'rabbit butterflies woodland animation blender', sample:true }
 ];
 export const prices = { USD:[0,599,699,999], CAD:[0,799,899,1299], EUR:[0,549,649,899], GBP:[0,449,549,749], NGN:[0,300000,350000,500000], GHS:[0,4999,5999,7999], KES:[0,49900,59900,89900], ZAR:[0,5999,6999,9999] };
 export const plans = ['Free','Movies','Live','All Access'];
@@ -49,7 +47,7 @@ titles.push(
 );
 
 const productionMarkets={
-  bunny:['NL'], parasite:['KR'], 'mad-max':['AU','US'], furiosa:['AU','US'],
+  parasite:['KR'], 'mad-max':['AU','US'], furiosa:['AU','US'],
   flow:['LV','FR','BE'], 'grand-budapest':['US','DE'], 'past-lives':['US','KR'],
   'poor-things':['US','GB','IE'], oppenheimer:['US','GB'], interstellar:['US','GB'],
   dune:['US','CA'], 'dune-two':['US','CA'], barbie:['US','GB'], matrix:['US','AU'],
@@ -59,17 +57,7 @@ for(const title of titles)title.productionCountries=title.productionCountries||p
 const severance=titles.find(title=>title.id==='severance');
 severance.trailer='xEQP4VVuyrY';
 severance.officialProvider={name:'Apple TV',url:'https://www.apple.com/tv-pr/originals/severance/'};
-const bunny=titles.find(title=>title.id==='bunny');
-bunny.runtime=10;
-bunny.attribution='Big Buck Bunny © 2008 Blender Foundation, licensed under CC BY 3.0.';
-
-titles.push(...openFilms.map(({videoId,sourceUrl,license,...film})=>({
-  ...film,youtubeVideoId:videoId,poster:'catalog-placeholder',posterUrl:'https://i.ytimg.com/vi/'+videoId+'/hqdefault.jpg',openFilm:true,attribution:'© Blender Foundation · '+license,licenseSource:sourceUrl
-})));
-bunny.openFilm=true;
-bunny.licenseSource='https://peach.blender.org/about/';
 
 titles.push(researchFilm);
-if(researchQA)titles.push(youtubeResearchFilm);
 
 titles.push(commonsFilm);

@@ -4,7 +4,8 @@ import { tmdbJson,tmdbImage as image,tmdbLanguage } from './tmdb-client.js';
 
 const token=process.env.MOVIEDETECT_TMDB_TOKEN;
 const genreNames={28:'Action',12:'Adventure',16:'Animation',35:'Comedy',80:'Crime',18:'Drama',
-  14:'Fantasy',27:'Horror',9648:'Mystery',878:'Sci-fi',53:'Thriller',10749:'Romance'};
+  14:'Fantasy',27:'Horror',9648:'Mystery',878:'Sci-fi',53:'Thriller',10749:'Romance',99:'Documentary',10751:'Family',36:'History',
+  10402:'Music',10752:'War',37:'Western'};
 let cache;
 let currentTitles=new Map();
 
@@ -33,7 +34,7 @@ export function normalize(movie){
 
 export function normalizeShow(show){
   if(!Number.isSafeInteger(show.id)||show.adult||!show.name||!/^\d{4}-\d{2}-\d{2}$/.test(show.first_air_date||''))return null;
-  const genres=(show.genre_ids||show.genres?.map(item=>item.id)||[]).map(id=>genreNames[id]||(id===10765?'Sci-fi':null)).filter(Boolean);
+  const genres=(show.genre_ids||show.genres?.map(item=>item.id)||[]).map(id=>genreNames[id]||(({10765:'Sci-fi',10759:'Action',10768:'War'})[id])).filter(Boolean);
   return {id:'tmdb-tv-'+show.id,tmdbId:show.id,title:show.name,type:'tv',year:Number(show.first_air_date.slice(0,4)),
     premiere:show.first_air_date,genre:genres[0]||'TV series',genres,productionCountries:show.origin_country||[],
     posterUrl:image(show.poster_path,'w342'),backdropUrl:image(show.backdrop_path,'w1280'),description:show.overview||'',
@@ -53,6 +54,30 @@ async function tmdb(path,params={}){
   });
   if(!response.ok)return [];
   return ((await response.json()).results||[]).map(path.includes('/tv')?normalizeShow:normalize).filter(Boolean);
+}
+
+function shelfRequest(shelf,now=new Date()){
+  const today=now.toISOString().slice(0,10);
+  const tomorrow=new Date(now.getTime()+86400000).toISOString().slice(0,10);
+  const released={'primary_release_date.lte':today};
+  const audience={...released,sort_by:'vote_count.desc'};
+  const genres={action:'28|878',animation:'16',drama:'18',comedy:'35',mystery:'9648|53'};
+  if(Object.hasOwn(genres,shelf))return ['/discover/movie',{...audience,with_genres:genres[shelf],'vote_average.gte':'6','vote_count.gte':'50'}];
+  const markets={nollywood:'NG',ghana:'GH',southAfrica:'ZA',bollywood:'IN',hollywood:'US'};
+  if(Object.hasOwn(markets,shelf))return ['/discover/movie',{...released,with_origin_country:markets[shelf],sort_by:'popularity.desc','vote_count.gte':'1'}];
+  const options={
+    trending:['/trending/movie/week',{}],trendingShows:['/trending/tv/week',{}],
+    newReleases:['/discover/movie',{...released,'primary_release_date.gte':monthOffset(now,-3),sort_by:'primary_release_date.desc'}],
+    upcoming:['/discover/movie',{'primary_release_date.gte':tomorrow,'primary_release_date.lte':monthOffset(now,3),sort_by:'primary_release_date.asc'}],
+    popular:['/discover/movie',audience],boxOffice:['/discover/movie',{...released,sort_by:'revenue.desc','vote_count.gte':'100'}],
+    top:['/discover/movie',{...released,sort_by:'vote_average.desc','vote_count.gte':'500'}],
+    newShows:['/discover/tv',{'first_air_date.gte':monthOffset(now,-3),'first_air_date.lte':today,sort_by:'first_air_date.desc'}],
+    upcomingShows:['/discover/tv',{'first_air_date.gte':tomorrow,'first_air_date.lte':monthOffset(now,3),sort_by:'first_air_date.asc'}],
+    onAirShows:['/discover/tv',{'air_date.gte':today,'air_date.lte':monthOffset(now,1),sort_by:'popularity.desc'}],
+    recommendedShows:['/discover/tv',{sort_by:'vote_average.desc','vote_count.gte':'500'}],
+    sciFiShows:['/discover/tv',{sort_by:'popularity.desc',with_genres:'10765'}]
+  };
+  return Object.hasOwn(options,shelf)?options[shelf]:null;
 }
 
 export function homeFeed(){
@@ -77,7 +102,14 @@ export function homeFeed(){
       popular:discover(audience),
       top:discover({...audience,sort_by:'vote_average.desc','vote_count.gte':'500'}),
       action:genre('28|878'),animation:genre('16'),drama:genre('18'),comedy:genre('35'),mystery:genre('9648|53'),
-      upcoming:discover({...upcoming,sort_by:'primary_release_date.asc'}),
+      upcoming:Promise.all([0,1,2].map(month=>discover({
+        'primary_release_date.gte':month===0?tomorrow:monthOffset(now,month),
+        'primary_release_date.lte':monthOffset(now,month+1),sort_by:'popularity.desc'
+      }).catch(()=>[]))).then(lists=>[...new Map(lists.flatMap(list=>list.slice(0,5)).map(title=>[title.id,title])).values()]),
+      ...Object.fromEntries(['boxOffice','nollywood','ghana','southAfrica','bollywood','hollywood','upcomingShows','onAirShows'].map(key=>{
+        const [path,params]=shelfRequest(key,now);
+        return [key,fillShelf(path,params)];
+      })),
       ratedUpcoming:discover({...upcoming,sort_by:'popularity.desc','vote_average.gte':'4','vote_average.lte':'10','vote_count.gte':'1'})
     };
     const rows=Object.fromEntries(await Promise.all(Object.entries(feeds).map(async ([key,request])=>
@@ -154,7 +186,7 @@ export function rememberCatalogTitles(titles){
 }
 
 export function usesTmdbDiscovery(params){
-  return ['nowPlaying','runtimeMin','originalLanguage','offer','provider'].some(key=>params.has(key))||
+  return ['shelf','nowPlaying','runtimeMin','originalLanguage','offer','provider'].some(key=>params.has(key))||
     ['popular','top'].includes(params.get('sort'));
 }
 
@@ -163,6 +195,15 @@ export async function discoverCatalog(params){
   const tv=params.get('type')==='tv';
   const type=tv?'tv':'movie';
   const page=Math.min(500,Math.max(1,parseInt(params.get('page'),10)||1));
+  const shelf=shelfRequest(params.get('shelf'));
+  if(shelf){
+    const [path,settings]=shelf;
+    const query=new URLSearchParams({...settings,page:String(page),include_adult:'false',language:tmdbLanguage(params.get('language'))});
+    const data=await tmdbJson(path,query,5*60000);
+    const results=(data?.results||[]).map(path.includes('/tv')?normalizeShow:normalize).filter(Boolean);
+    rememberCatalogTitles(results);
+    return {results,nextPage:page<Math.min(500,data?.total_pages||0)?page+1:null};
+  }
   const q=(params.get('q')||'').trim().slice(0,150);
   const year=params.get('year')||'';
   const genre=params.get('genre')||'';
@@ -171,7 +212,8 @@ export async function discoverCatalog(params){
   const order=params.get('sort');
   const sorts={az:tv?'name.asc':'title.asc',popular:'popularity.desc',top:'vote_average.desc'};
   const sort=Object.hasOwn(sorts,order)?sorts[order]:(tv?'first_air_date.desc':'primary_release_date.desc');
-  const genreId=tv&&genre==='Sci-fi'?'10765':Object.keys(genreNames).find(key=>genreNames[key]===genre);
+  const tvGenres={'Sci-fi':'10765',Fantasy:'10765',Action:'10759',Adventure:'10759',War:'10768'};
+  const genreId=tv&&Object.hasOwn(tvGenres,genre)?tvGenres[genre]:Object.keys(genreNames).find(key=>genreNames[key]===genre);
   const query=new URLSearchParams({include_adult:'false',page:String(page)});
   const advanced=usesTmdbDiscovery(params);
   if(q){
