@@ -233,8 +233,55 @@ function officialTrailer(videos){
   return videos?.find(video=>video.site==='YouTube'&&video.type==='Trailer'&&video.official&&/^[A-Za-z0-9_-]{11}$/.test(video.key))?.key;
 }
 
+const youtubeTrailerKey=process.env.MOVIEDETECT_YOUTUBE_API_KEY;
+const trailerChannelIds=new Map();
+const trailerText=value=>String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase()
+  .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+async function youtubeTrailerData(path,params){
+  const query=new URLSearchParams({...params,key:youtubeTrailerKey});
+  const response=await fetch('https://www.googleapis.com/youtube/v3/'+path+'?'+query,{signal:AbortSignal.timeout(3000)});
+  if(!response.ok)return [];
+  return (await response.json()).items||[];
+}
+function trailerChannel(handle){
+  const cached=trailerChannelIds.get(handle);
+  if(cached?.until>Date.now())return cached.promise;
+  const entry={until:Date.now()+3600000,promise:youtubeTrailerData('channels',{part:'id',forHandle:handle})
+    .then(items=>items[0]?.id).catch(()=>null)};
+  trailerChannelIds.set(handle,entry);
+  return entry.promise;
+}
+async function officialYoutubePreview(title){
+  if(!youtubeTrailerKey)return null;
+  const handles=(process.env.MOVIEDETECT_YOUTUBE_TRAILER_HANDLES||'NetflixAfrica').split(',').map(handle=>handle.trim())
+    .filter(handle=>/^@?[A-Za-z0-9_.-]{1,40}$/.test(handle)).slice(0,3);
+  if(!process.env.MOVIEDETECT_YOUTUBE_TRAILER_HANDLES&&
+    !title.productionCountries?.some(code=>['NG','GH','ZA','KE'].includes(code))&&
+    !/^Jagun Jagun(?:$|[ :])/.test(title.title))return null;
+  const normalized=trailerText(title.title);
+  if(normalized.length<3)return null;
+  const hits=(await Promise.allSettled(handles.map(async handle=>{
+    const channelId=await trailerChannel(handle);
+    if(!channelId)return [];
+    return youtubeTrailerData('search',{part:'snippet',type:'video',channelId,q:title.title+' official trailer',
+      videoEmbeddable:'true',videoDuration:'short',maxResults:'4'});
+  }))).flatMap(result=>result.value||[]);
+  const matches=hits.filter(item=>{
+    const label=trailerText(item.snippet?.title);
+    if(!label.includes('official trailer')&&!label.includes('official teaser'))return false;
+    if(!(' '+label+' ').includes(' '+normalized+' '))return false;
+    if(/\b(?:full movie|fan made|concept trailer|reaction)\b/.test(label))return false;
+    const rest=label.replace(normalized,'').trim();
+    if(/^\d{1,2}(?: |$)/.test(rest))return false;
+    const published=Number(item.snippet?.publishedAt?.slice(0,4));
+    return Number.isInteger(published)&&published>=title.year-1&&published<=title.year+1&&
+      /^[A-Za-z0-9_-]{11}$/.test(item.id?.videoId||'');
+  });
+  return matches[0]?.id.videoId||null;
+}
+
 export async function findTitlePreview(title){
-  if(!tmdbToken)return null;
+  if(!tmdbToken&&!youtubeTrailerKey)return null;
   const cached=previewCache.get(title.id);
   if(cached?.until>Date.now())return cached.promise;
   const fetchTmdb=async path=>{
@@ -246,6 +293,7 @@ export async function findTitlePreview(title){
   };
   const entry={until:Date.now()+3600000};
   entry.promise=(async()=>{
+    if(!tmdbToken)return null;
     const type=title.type==='tv'?'tv':'movie';
     let id=tmdbIdForTitle(title);
     if(!id){
@@ -259,8 +307,11 @@ export async function findTitlePreview(title){
       id=matches[0].id;
     }
     const {results}=await fetchTmdb('/'+type+'/'+id+'/videos');
-    return officialTrailer(results)||null;
-  })().catch(()=>{entry.until=Date.now()+60000;return null;});
+    return officialTrailer(results)||results?.find(video=>video.site==='YouTube'&&video.type==='Teaser'&&video.official&&/^[A-Za-z0-9_-]{11}$/.test(video.key))?.key||null;
+  })().catch(()=>null).then(trailer=>trailer||officialYoutubePreview(title)).catch(()=>{
+    entry.until=Date.now()+60000;
+    return null;
+  });
   previewCache.set(title.id,entry);
   return entry.promise;
 }

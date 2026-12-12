@@ -29,7 +29,7 @@ export function normalize(movie){
     genre:genres[0]||local?.genre||'Film',genres:genres.length?genres:local?.genres||['Film'],
     posterUrl:image(movie.poster_path,'w342')||local?.posterUrl,backdropUrl:image(movie.backdrop_path,'w1280'),
     description:movie.overview||local?.description||'',rating:movie.vote_count?Number(Number(movie.vote_average||0).toFixed(1)):null,
-    votes:Number(movie.vote_count)||0,productionCountries:movie.origin_country||local?.productionCountries||[]};
+    votes:Number(movie.vote_count)||0,productionCountries:movie.origin_country?.length?movie.origin_country:(movie.production_countries?.map(country=>country.iso_3166_1)||local?.productionCountries||[])};
 }
 
 export function normalizeShow(show){
