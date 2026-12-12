@@ -72,6 +72,14 @@ export function getQuote(plan,currency,split,term=3,started=new Date().toISOStri
 function periodDate(order,months){
   return order.term===1?new Date(Date.parse(order.started)+months*30*86400000).toISOString():monthAfter(order.started,months);
 }
+function supportsMonnify(order){
+  return order.currency==='NGN'&&Boolean(order.sandbox)===monnifyTestMode&&!order.simulated&&!order.legacy_checkout;
+}
+function replacementQuote(order){
+  const {plan,term}=order;
+  const split=Boolean(order.split);
+  return order.paid===0&&validPlan(plan,'NGN',split,term)?{plan,term,split}:null;
+}
 function describe(order,now=new Date().toISOString()){
   const steps=order.split?3:1;
   const interval=order.term/steps;
@@ -81,12 +89,16 @@ function describe(order,now=new Date().toISOString()){
   const paused=Boolean(order.paused_at);
   const replaced=Boolean(order.replaced_at);
   const manualPending=Boolean(order.manual_reference&&!order.paid&&!replaced);
+  const paymentDue=!paused&&nextDue!==null&&now>=nextDue&&termOpen;
+  const compatible=supportsMonnify(order);
+  const newCheckout=paymentDue&&!compatible&&monnifyReady?replacementQuote(order):null;
   return {
     id:order.id,plan:membershipName(order.plan,order.term),currency:order.currency,term:order.term,
     planKey:planKeys[order.plan],paid:order.paid,steps,sandbox:Boolean(order.sandbox),
     active:!replaced&&!paused&&order.paid>0&&now<accessUntil,paused,replaced,manualPending,
     canPause:!replaced&&order.paid>0&&termOpen,expired:!manualPending&&!termOpen,accessUntil,nextDue,
-    canPay:!paused&&nextDue!==null&&now>=nextDue&&termOpen,
+    paymentDue,canPay:paymentDue&&compatible&&monnifyReady,newCheckout,
+    requiresPaymentAssistance:paymentDue&&!compatible&&!newCheckout,
     amountDue:nextDue?stepAmount(order,order.paid):0
   };
 }
@@ -338,7 +350,7 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
       const existing=orders.find(item=>{
         const status=describe(item);
         return item.plan===plan&&item.term===term&&item.currency===currency&&item.split===Number(split)&&item.sandbox===sandbox&&
-          !item.simulated&&!item.legacy_checkout&&!item.manual_reference&&!item.replaced_at&&
+          supportsMonnify(item)&&!item.manual_reference&&!item.replaced_at&&
           (status.canPay||status.active||status.paused&&!status.expired);
       });
       if(existing)return existing;
@@ -349,9 +361,10 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
     });
   }
   if(order.paused_at)return json(res,409,{error:'Resume this membership before paying an installment.'});
-  if(!describe(order).canPay) return json(res,409,{error:'No installment is due for this membership.'});
-  if(order.currency!=='NGN'||Boolean(order.sandbox)!==monnifyTestMode||order.simulated||order.legacy_checkout)
-    return json(res,409,{error:'This order cannot be paid in the current Monnify checkout.'});
+  const membership=describe(order);
+  if(!membership.paymentDue)return json(res,409,{error:'No installment is due for this membership.'});
+  if(!membership.canPay)return json(res,409,{code:'MONNIFY_ORDER_INCOMPATIBLE',newCheckout:membership.newCheckout,
+    error:membership.newCheckout?'Start a new Monnify checkout for this plan.':'Contact support for help paying this installment.'});
   try{return json(res,200,{url:await monnifySession(order,user)});}
   catch(error){
     console.warn('Monnify checkout failed:',error.message);
