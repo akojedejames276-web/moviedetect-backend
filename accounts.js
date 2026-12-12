@@ -130,6 +130,10 @@ export async function accountApi(req,res,path,readBody,json,titles) {
       if(!await verifyHuman(accountFields.humanToken,humanAction))
         return json(res,400,{error:'Complete the human verification and try again.'});
     }catch{return json(res,503,{error:'Human verification is temporarily unavailable.'});}
+    if(humanAction==='signup'&&accountFields.provider==='firebase'){
+      if(!webConfig)return json(res,503,{error:'Firebase is awaiting configuration.'});
+      return json(res,200,{humanVerified:true});
+    }
   }
   if(path==='/api/auth/playback-agreement'){
     if(!requirePlaybackAgreement)return json(res,503,{error:'Playback agreement recording is awaiting database setup.'});
