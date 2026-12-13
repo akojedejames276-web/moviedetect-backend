@@ -221,6 +221,12 @@ export async function discoverCatalog(params){
     if(/^\d{4}$/.test(year))query.set(tv?'first_air_date_year':'year',year);
   }else{
     query.set('sort_by',sort);
+    if(params.get('recent')==='1'){
+      const now=new Date();
+      const dateField=tv?'first_air_date':'primary_release_date';
+      query.set(dateField+'.gte',monthOffset(now,-3));
+      query.set(dateField+'.lte',now.toISOString().slice(0,10));
+    }
     if(/^\d{4}$/.test(year))query.set(tv?'first_air_date_year':'primary_release_year',year);
     if(genreId)query.set('with_genres',genreId);
     if(/^[A-Z]{2}$/.test(country))query.set('with_origin_country',country);

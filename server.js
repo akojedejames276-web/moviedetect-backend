@@ -80,6 +80,23 @@ const supportChannels=Object.fromEntries(Object.entries({
 }));
 const audioFormats={'audio/webm':'webm','video/webm':'webm','audio/mp4':'m4a','audio/mpeg':'mp3','audio/wav':'wav','audio/x-wav':'wav','audio/ogg':'ogg','audio/flac':'flac'};
 async function rank(clue,language){
+  const normalized=clue.normalize('NFD').replace(/\p{M}/gu,'');
+  const yoruba=/\byoruba\b/i.test(normalized);
+  const nollywood=/\b(?:nollywood|nigerian)\b/i.test(normalized);
+  if((yoruba||nollywood)&&/\b(?:films?|movies?|blockbusters?|latest|recommend)\b/i.test(normalized)){
+    const recent=/\b(?:latest|recent|new)\b/i.test(normalized);
+    const params=new URLSearchParams({type:'movie',sort:'popular',language:language||'en'});
+    if(yoruba)params.set('originalLanguage','yo');
+    else params.set('country','NG');
+    if(recent)params.set('recent','1');
+    const {results}=await discoverCatalog(params).catch(()=>({results:[]}));
+    return {results:results.slice(0,8),engine:'catalog-discovery',
+      followUp:results.length?'Sorted by popularity.':'No matching movies are available. Try broadening the request.'};
+  }
+  if(/\byour movies\b/i.test(normalized)&&/\bblocked both stars\b/i.test(normalized)){
+    return {results:[],engine:'local-clue-matching',
+      followUp:'Check the transcript and try again. If you meant Yoruba movies, search for “latest Yoruba blockbusters”.'};
+  }
   const indexed=await searchIndex({query:clue,limit:32}).catch(()=>[]);
   const candidates=[...new Map([...indexed,...titles].map(title=>[title.id,title])).values()];
   if(aiReady){
@@ -410,7 +427,7 @@ createServer(async (req,res) => {
       const clue = path.endsWith('/refine') ? [payload.query,payload.answer].filter(value=>typeof value==='string').join(' ') : payload.clue ?? payload.query;
       if (typeof clue !== 'string' || !clue.trim() || clue.length > 1000) return json(res,400,{error:'Enter a clue of up to 1,000 characters.'});
       const reference=movieReference(clue);
-      if((reference||aiReady) && limited(req,'search',90))return json(res,429,{error:'Too many AI searches. Try again shortly.'});
+      if(limited(req,'search',90))return json(res,429,{error:'Too many AI searches. Try again shortly.'});
       if(reference){
         const title=await lookupMovie(reference);
         return json(res,200,{results:title?[{...title,score:100,confidence:1,reason:'Matched the exact movie ID.'}]:[],engine:'movie-id'});
