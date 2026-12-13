@@ -50,7 +50,7 @@ export async function initializeMonnify({reference,amount,description,user}){
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({amount:amount/100,customerName:user.name,customerEmail:user.email,
       paymentReference:reference,paymentDescription:description,currencyCode:'NGN',contractCode,
-      redirectUrl:baseUrl+'/profile?payment=return'})
+      redirectUrl:baseUrl+'/profile?payment=return&order='+encodeURIComponent(reference.slice(8,-2))+'&step='+reference.at(-1)})
   });
   const url=new URL(body?.checkoutUrl);
   if(body.paymentReference!==reference||url.protocol!=='https:'||url.username||url.password||

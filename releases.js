@@ -1,17 +1,20 @@
 import { tvmazeCatalogTitle } from './tvmaze.js';
 import { db } from './database.js';
+import { findHomeTitle } from './home-feed.js';
+import { indexedTitle } from './catalog-index.js';
 import { titles } from './catalog.js';
 import { resolvePlayback } from './playback.js';
 import { providerReady,watchOptions } from './watch-options.js';
 
 const titleById=new Map(titles.map(title=>[title.id,title]));
+const lookupTitle=async id=>titleById.get(id)||await indexedTitle(id).catch(()=>null)||await findHomeTitle(id)||await tvmazeCatalogTitle(id);
 const keyPattern=/^title:([a-z0-9-]{1,80}):(release|provider|playback):([A-Z]{2})$/;
 const savedKeys=db.prepare('SELECT event_id AS id FROM viewer_reminders WHERE user_id=? ORDER BY event_id');
 const removeKey=db.prepare('DELETE FROM viewer_reminders WHERE user_id=? AND event_id=?');
 const dateKey=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value:null;
 
 export function releaseReminderAvailable(title,country){
-  return dateKey(title.releaseDates?.[country]||title.nextEpisode);
+  return dateKey(title.releaseDates?.[country]||title.nextEpisode||title.releaseDate||title.premiere);
 }
 
 export async function titleReminders(userId,{checkProviders=false}={}){
@@ -21,15 +24,15 @@ export async function titleReminders(userId,{checkProviders=false}={}){
     if(!parsed)return [];
     const [,titleId,kind,country]=parsed;
     return [(async()=>{
-      const title=titleById.get(titleId)||await tvmazeCatalogTitle(titleId);
+      const title=await lookupTitle(titleId);
       if(!title)return null;
-      const result={titleId,kind,country,status:'waiting',...(titleId.startsWith('tvmaze-')?{title}: {})};
+      const result={titleId,kind,country,status:'waiting',title};
       if(kind==='release'){
         result.date=releaseReminderAvailable(title,country);
         if(result.date)result.status=result.date<=new Date().toISOString().slice(0,10)?'release-date-reached':'scheduled';
       }else if(kind==='playback'){
         const stream=resolvePlayback('title',titleId);
-        if(stream){
+        if(stream&&stream.stream.type!=='youtube'&&stream.stream.type!=='provider'){
           result.status='available';result.access=stream.access;
         }
       }else if(!providerReady){
@@ -54,7 +57,7 @@ export async function updateTitleReminder(userId,data){
     await removeKey.run(userId,key);
     return true;
   }
-  const title=titleById.get(titleId)||await tvmazeCatalogTitle(titleId);
+  const title=await lookupTitle(titleId);
   if(!title||(kind==='release'&&!releaseReminderAvailable(title,country)))return false;
   return db.transaction(async tx=>{
     await tx.prepare('UPDATE users SET id=id WHERE id=?').run(userId);

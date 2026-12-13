@@ -11,7 +11,7 @@ test('old payment orders offer a new quote only when they have no payments',asyn
   process.env.MONNIFY_SECRET_KEY='fixture-secret';
   process.env.MONNIFY_CONTRACT_CODE='fixture-contract';
   const {db}=await import('../database.js');
-  const {billingApi}=await import('../billing.js');
+  const {billingApi,billingReminders,getQuote}=await import('../billing.js');
   const now=new Date();
   const older=new Date(now.getTime()-45*86400000).toISOString();
   const token='fixture-session';
@@ -26,16 +26,32 @@ test('old payment orders offer a new quote only when they have no payments',asyn
   await insert.run('partially-paid',1,4,'USD',399,1,older,1,3,1);
   await insert.run('previous-mode',1,5,'NGN',2000,0,now.toISOString(),0,1,0);
 
+  assert.deepEqual([1,3,12].map(term=>getQuote(6,'NGN',false,term).total),[150000,405000,1440000]);
+  assert.equal(getQuote(6,'USD',false,1).total,155);
+  const reminders=billingReminders([{id:'paid',plan:'Basic',paid:1,accessUntil:new Date(now.getTime()+10*86400000).toISOString(),paused:true}],now.getTime());
+  assert.deepEqual(reminders.map(item=>item.type),['expiry']);
+  let basicReference;
   const requests=t.mock.method(globalThis,'fetch',async (address,options)=>{
     const target=new URL(address);
     assert.equal(target.origin,'https://sandbox.monnify.com');
     if(target.pathname==='/api/v1/auth/login')return Response.json({
       requestSuccessful:true,responseBody:{accessToken:'fixture-token',expiresIn:300}
     });
+    if(target.pathname==='/api/v2/merchant/transactions/query'){
+      assert.equal(target.searchParams.get('paymentReference'),basicReference);
+      return Response.json({requestSuccessful:true,responseBody:{paymentReference:basicReference,
+        amountPaid:1500,currencyCode:'NGN',paymentStatus:'PAID',transactionReference:'confirmed-test'}});
+    }
     assert.equal(target.pathname,'/api/v1/merchant/transactions/init-transaction');
     const payload=JSON.parse(options.body);
     assert.equal(payload.currencyCode,'NGN');
     assert.match(payload.paymentReference,/^md-test-/);
+    if(payload.amount===1500){
+      basicReference=payload.paymentReference;
+      const redirect=new URL(payload.redirectUrl);
+      assert.equal(redirect.searchParams.get('order'),basicReference.slice(8,-2));
+      assert.equal(redirect.searchParams.get('step'),'0');
+    }
     return Response.json({requestSuccessful:true,responseBody:{
       paymentReference:payload.paymentReference,checkoutUrl:'https://sandbox.monnify.com/checkout/fixture'
     }});
@@ -60,6 +76,14 @@ test('old payment orders offer a new quote only when they have no payments',asyn
   assert.equal(checkout.status,200);
   assert.equal(checkout.data.url,'https://sandbox.monnify.com/checkout/fixture');
   assert.equal(requests.mock.callCount(),2);
+  const basic=await call('checkout','POST',{plan:6,term:1,split:false,currency:'NGN'});
+  assert.equal(basic.status,200);
+  const confirmation=await call('confirm','POST',{id:basic.data.id,step:basic.data.step});
+  assert.equal(confirmation.status,200);
+  assert.equal(confirmation.data.membership.plan,'Basic');
+  assert.equal(confirmation.data.membership.paid,1);
+  assert.equal((await call('confirm','POST',{id:basic.data.id,step:0})).status,200);
+  assert.equal((await call('memberships','GET')).data.payments.filter(p=>p.plan==='Basic').length,1);
   assert.equal((await db.prepare('SELECT paid FROM memberships WHERE id=?').get('partially-paid')).paid,1);
   assert.equal((await db.prepare('SELECT session_id FROM checkout_sessions WHERE membership_id=?').get('legacy')).session_id,'cs_legacy_fixture');
 });

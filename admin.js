@@ -1,5 +1,5 @@
 import { db } from './database.js';
-import { applyManualMembership,changeMembershipPause,verifyMembershipPayment } from './billing.js';
+import { applyManualMembership,changeMembershipPause,verifyMembershipPayment,expiringMemberships } from './billing.js';
 import { getUser,playbackAgreementVersion,requirePlaybackAgreement } from './accounts.js';
 
 const adminEmails=new Set((process.env.MOVIEDETECT_ADMIN_EMAILS||'').toLowerCase().split(',').map(email=>email.trim()).filter(Boolean));
@@ -131,7 +131,8 @@ export async function adminApi(req,res,url,{json,readBody,catalog,integrations})
       ) SELECT currency,sandbox,manual,COUNT(*) AS payments,
         SUM(CASE WHEN split=0 THEN total ELSE total/3 + CASE WHEN step<total%3 THEN 1 ELSE 0 END END) AS amount
         FROM amounts GROUP BY currency,sandbox,manual ORDER BY sandbox,currency,manual`).all();
-      return json(res,200,{name:user.name,stats,activity,proceeds});
+      const expiring=await expiringMemberships();
+      return json(res,200,{name:user.name,stats,activity,proceeds,expiring:expiring.slice(0,25),expiringCount:expiring.length});
     }
     case 'accounts': {
       const accepted=requirePlaybackAgreement?`(SELECT a.accepted_at FROM playback_agreements a WHERE a.user_id=u.id AND a.version=?)`:'NULL';

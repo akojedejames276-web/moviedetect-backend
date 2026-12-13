@@ -4,8 +4,8 @@ import { db } from './database.js';
 import { plans, prices } from './catalog.js';
 import { initializeMonnify,monnifyReady,monnifyTestMode,monnifyTransaction,validMonnifySignature } from './monnify.js';
 
-const planKeys=['free','movies','live','all','movies','all'];
-const subscriptionTiers=[{id:4,name:'Standard',usd:399,regionalIndex:1},{id:5,name:'Premium',usd:699,regionalIndex:3}];
+const planKeys=['free','movies','live','all','movies','all','movies'];
+const subscriptionTiers=[{id:6,name:'Basic',usd:155,ngn:150000,regionalIndex:1},{id:4,name:'Standard',usd:399,regionalIndex:1},{id:5,name:'Premium',usd:699,regionalIndex:3}];
 const billingTerms=[{months:1,discount:0},{months:3,discount:10},{months:12,discount:20}];
 const memberWithPause=`SELECT m.*,p.paused_at,c.manual_reference,c.replaced_at,
  EXISTS(SELECT 1 FROM membership_payments mp WHERE mp.membership_id=m.id AND mp.provider_id LIKE 'sandbox:%') AS simulated,
@@ -35,7 +35,7 @@ function monthAfter(value,months) {
 function storedAmount(plan,currency,term){
   const tier=subscriptionTiers.find(item=>item.id===plan);
   if(tier){
-    const monthly=currency==='USD'?tier.usd:prices[currency][tier.regionalIndex];
+    const monthly=currency==='USD'?tier.usd:currency==='NGN'&&tier.ngn?tier.ngn:prices[currency][tier.regionalIndex];
     const {discount}=billingTerms.find(option=>option.months===term);
     return Math.round(monthly*(100-discount)/100*(term===3?1:term));
   }
@@ -101,6 +101,24 @@ function describe(order,now=new Date().toISOString()){
     requiresPaymentAssistance:paymentDue&&!compatible&&!newCheckout,
     amountDue:nextDue?stepAmount(order,order.paid):0
   };
+}
+export function billingReminders(memberships,now=Date.now()){
+  const within=(value,days)=>{const time=Date.parse(value)-now;return time>0&&time<=days*86400000;};
+  return memberships.flatMap(member=>{
+    if(member.sandbox||member.replaced||member.expired||!member.paid)return [];
+    const reminders=[];
+    if(within(member.accessUntil,10))reminders.push({
+      id:'expiry:'+member.id+':'+member.accessUntil,type:'expiry',plan:member.plan,date:member.accessUntil});
+    if(!member.paused&&(member.paymentDue||within(member.nextDue,7)))reminders.push({
+      id:'installment:'+member.id+':'+member.nextDue,type:'installment',plan:member.plan,date:member.nextDue,
+      amount:member.amountDue,currency:member.currency});
+    return reminders;
+  });
+}
+export async function expiringMemberships(){
+  const orders=await db.prepare(memberWithPause+' WHERE m.paid>0 AND m.sandbox=0 AND c.replaced_at IS NULL').all();
+  return orders.flatMap(order=>billingReminders([describe(order)]).filter(alert=>alert.type==='expiry')
+    .map(alert=>({...alert,userId:order.user_id}))).sort((a,b)=>a.date.localeCompare(b.date));
 }
 export async function changeMembershipPause(id,paused,{ownerId=null,onChange}={}){
   return db.transaction(async tx=>{
@@ -246,13 +264,15 @@ async function recordPayment(tx,order,step,providerId){
   await tx.prepare('INSERT INTO payment_record_dates VALUES (?,?,?)').run(order.id,step,paidAt);
   return true;
 }
-export async function verifyMembershipPayment(id,onChange){
+export async function verifyMembershipPayment(id,onChange,expectedStep){
   if(!monnifyReady)return {status:503,error:'Monnify checkout is awaiting configuration.'};
   const order=typeof id==='string'?await memberById.get(id):null;
   if(!order||order.manual_reference)return {status:404,error:'Monnify order not found.'};
   if(order.currency!=='NGN'||Boolean(order.sandbox)!==monnifyTestMode)
     return {status:409,error:'This order belongs to a different payment environment.'};
   const step=order.paid;
+  if(expectedStep!==undefined&&expectedStep<step)return {status:200,membership:describe(order)};
+  if(expectedStep!==undefined&&expectedStep!==step)return {status:409,error:'This installment is not due yet.'};
   if(step>=(order.split?3:1))return {status:200,membership:describe(order)};
   const reference=paymentReference(order,step);
   const checkout=await sessionByStep.get(order.id,step);
@@ -266,7 +286,7 @@ export async function verifyMembershipPayment(id,onChange){
     const recorded=await recordPayment(tx,order,step,providerId);
     const current=await orderFor(tx,order.id);
     if(!recorded&&current.paid===step)return {status:409,error:'This transaction is already recorded against another order.'};
-    if(recorded)await onChange(tx);
+    if(recorded&&onChange)await onChange(tx);
     return {status:200,membership:describe(current)};
   });
 }
@@ -310,6 +330,14 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
     const {status,...result}=await requestManualMembership(user,await readBody(req)||{});
     return json(res,status,result);
   }
+  if(path==='/api/billing/confirm'&&req.method==='POST'){
+    const {id,step}=await readBody(req);
+    if(typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)||!Number.isInteger(step)||step<0||step>2)return json(res,400,{error:'Choose a checkout.'});
+    const order=await memberById.get(id);
+    if(!order||Number(order.user_id)!==Number(user.id))return json(res,404,{error:'Checkout not found.'});
+    const {status,...result}=await verifyMembershipPayment(id,undefined,step);
+    return json(res,status,result);
+  }
   if(path==='/api/billing/memberships'&&req.method==='GET'){
     const orders=await memberByUser.all(user.id);
     const memberships=orders.map(order=>describe(order));
@@ -320,11 +348,11 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
     const byId=new Map(orders.map(order=>[order.id,order]));
     const payments=records.map(record=>{
       const order=byId.get(record.membership_id);
-      return {plan:membershipName(order.plan,order.term), installment:order.split?record.step+1:null,
+      return {id:order.id+':'+record.step,plan:membershipName(order.plan,order.term), installment:order.split?record.step+1:null,
         paidAt:record.paid_at, amount:stepAmount(order,record.step),currency:order.currency,
         manual:record.provider_id.startsWith('manual:'),sandbox:Boolean(order.sandbox)};
     });
-    return json(res,200,{memberships,payments});
+    return json(res,200,{memberships,payments,reminders:billingReminders(memberships)});
   }
   if(path==='/api/billing/pause'&&req.method==='POST'){
     const {id,paused}=await readBody(req);
@@ -365,7 +393,7 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
   if(!membership.paymentDue)return json(res,409,{error:'No installment is due for this membership.'});
   if(!membership.canPay)return json(res,409,{code:'MONNIFY_ORDER_INCOMPATIBLE',newCheckout:membership.newCheckout,
     error:membership.newCheckout?'Start a new Monnify checkout for this plan.':'Contact support for help paying this installment.'});
-  try{return json(res,200,{url:await monnifySession(order,user)});}
+  try{return json(res,200,{id:order.id,step:order.paid,url:await monnifySession(order,user)});}
   catch(error){
     console.warn('Monnify checkout failed:',error.message);
     return json(res,502,{error:'Monnify checkout is temporarily unavailable.'});
