@@ -290,6 +290,19 @@ export async function verifyMembershipPayment(id,onChange,expectedStep){
     return {status:200,membership:describe(current)};
   });
 }
+export async function billingNotices(userId){
+  const orders=await memberByUser.all(userId);
+  const reminders=billingReminders(orders.map(order=>describe(order)));
+  const payments=await db.prepare(`SELECT p.membership_id,p.step FROM membership_payments p
+    JOIN memberships m ON m.id=p.membership_id
+    JOIN payment_record_dates d ON d.membership_id=p.membership_id AND d.step=p.step
+    WHERE m.user_id=? AND m.sandbox=0 AND d.paid_at>? ORDER BY d.paid_at DESC LIMIT 10`)
+    .all(userId,new Date(Date.now()-86400000).toISOString());
+  return {reminders,payments:payments.map(payment=>{
+    const order=orders.find(item=>item.id===payment.membership_id);
+    return {id:payment.membership_id+':'+payment.step,plan:membershipName(order.plan,order.term)};
+  })};
+}
 export async function billingApi(req,res,path,readBody,readRaw,json){
   if(path==='/api/billing/monnify/webhook'&&req.method==='POST'){
     if(!monnifyReady)return json(res,503,{error:'Monnify is not configured.'});

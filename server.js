@@ -1,4 +1,5 @@
 import { monnifyReady,monnifyTestMode } from './monnify.js';
+import { deliverPush,pushApi } from './push-notifications.js';
 import { authorizeCatalogSync } from './catalog-sync-auth.js';
 import { indexEnabled,indexedTitle,searchIndex,syncCatalog } from './catalog-index.js';
 import { humanSiteKey } from './human-verification.js';
@@ -141,6 +142,10 @@ createServer(async (req,res) => {
   try {
     const url = new URL(req.url,'http://localhost');
     const path=url.pathname;
+    if(path==='/internal/push-notifications'&&req.method==='POST'){
+      if(!await authorizeCatalogSync(req.headers.authorization))return json(res,404,{error:'Not found'});
+      return json(res,200,await deliverPush());
+    }
     if(path==='/internal/catalog-sync'&&req.method==='POST'){
       if(!indexEnabled||!await authorizeCatalogSync(req.headers.authorization))return json(res,404,{error:'Not found'});
       try{return json(res,200,await syncCatalog());}
@@ -150,6 +155,10 @@ createServer(async (req,res) => {
       }
     }
     if(!permitted(req,path))return json(res,403,{error:'Use the MovieDetect frontend to access this API.'});
+    if(['/api/viewer/push-key','/api/viewer/push'].includes(path)){
+      if(limited(req,path,60))return json(res,429,{error:'Try again shortly.'});
+      return pushApi(req,res,path,readBody,json);
+    }
     if(path.startsWith('/api/admin/')){
       return await adminApi(req,res,url,{json,readBody,catalog:()=>[...new Map([...homeTitles(),...titles].map(item=>[item.id,item])).values()],
         integrations:{NexStream:nexstreamReady,VidSrc:vidsrcReady,'Playback Finder':finderReady,OpenAI:aiReady,'Watch providers':providerReady,

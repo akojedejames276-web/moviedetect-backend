@@ -19,6 +19,17 @@ jobs:
     env:
       CATALOG_SYNC_URL: https://moviedetect-api.onrender.com/internal/catalog-sync
     steps:
+      - name: Deliver opted-in account notifications
+        continue-on-error: true
+        shell: bash
+        run: |
+          token=$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --get --data-urlencode "audience=urn:moviedetectai:catalog-sync" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value')
+          echo "::add-mask::$token"
+          curl --fail-with-body --silent --show-error --max-time 65 \
+            --request POST --header "Authorization: Bearer $token" \
+            "https://moviedetect-api.onrender.com/internal/push-notifications"
       - name: Refresh catalog
         shell: bash
         run: |

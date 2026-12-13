@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS viewer_reminders (
   PRIMARY KEY(user_id,event_id)
 );`);
   sqlite.exec(readFileSync(new URL('./catalog-index-schema.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('./push-schema.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('./profile-schema.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('./playback-agreement-schema.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('./playback-ratings.sql',import.meta.url),'utf8'));
