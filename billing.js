@@ -409,6 +409,8 @@ export async function billingApi(req,res,path,readBody,readRaw,json){
   try{return json(res,200,{id:order.id,step:order.paid,url:await monnifySession(order,user)});}
   catch(error){
     console.warn('Monnify checkout failed:',error.message);
+    if(/authentication failed/i.test(error.message||''))
+      return json(res,502,{code:'MONNIFY_SANDBOX_AUTH_FAILED',error:'Monnify sandbox credentials were rejected. Update MONNIFY_API_KEY and MONNIFY_SECRET_KEY in Render with your sandbox credentials.'});
     return json(res,502,{error:'Monnify checkout is temporarily unavailable.'});
   }
 }
