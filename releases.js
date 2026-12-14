@@ -11,7 +11,14 @@ const lookupTitle=async id=>titleById.get(id)||await indexedTitle(id).catch(()=>
 const keyPattern=/^title:([a-z0-9-]{1,80}):(release|provider|playback):([A-Z]{2})$/;
 const savedKeys=db.prepare('SELECT event_id AS id FROM viewer_reminders WHERE user_id=? ORDER BY event_id');
 const removeKey=db.prepare('DELETE FROM viewer_reminders WHERE user_id=? AND event_id=?');
-const dateKey=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value:null;
+// Providers are inconsistent: TMDb uses YYYY-MM-DD while TV/availability
+// feeds may return a full ISO timestamp. Keep the calendar date so reminders
+// can be saved and compared consistently across both shapes.
+const dateKey=value=>{
+  if(typeof value!=='string')return null;
+  const match=/^(\d{4}-\d{2}-\d{2})(?:$|T|\s)/.exec(value);
+  return match?match[1]:null;
+};
 
 export function releaseReminderAvailable(title,country){
   return dateKey(title.releaseDates?.[country]||title.nextEpisode||title.releaseDate||title.premiere);

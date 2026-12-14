@@ -27,6 +27,22 @@ export async function pushApi(req,res,path,readBody,json){
   if(req.method!=='POST'||!ready)return json(res,503,{error:'Push notifications are unavailable.'});
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected JSON.'});
   const {endpoint,keys,remove}=await readBody(req);
+  if(path==='/api/viewer/push-test'){
+    const devices=await db.prepare('SELECT endpoint,p256dh,auth FROM push_devices WHERE user_id=?').all(user.id);
+    if(!devices.length)return json(res,404,{error:'Enable browser alerts on this device first.'});
+    const now=new Date().toISOString();
+    let sent=0;
+    for(const device of devices){
+      try{
+        await webpush.sendNotification({endpoint:device.endpoint,keys:{p256dh:device.p256dh,auth:device.auth}},
+          JSON.stringify({title:'MovieDetectAI',body:'Push notifications are working on this device.',tag:'push-test:'+now,path:'/profile#reminders'}),options);
+        sent++;
+      }catch(error){
+        if([404,410].includes(error.statusCode))await db.prepare('DELETE FROM push_devices WHERE endpoint=?').run(device.endpoint);
+      }
+    }
+    return json(res,200,{ok:true,sent});
+  }
   if(!validEndpoint(endpoint))return json(res,400,{error:'Unsupported browser push endpoint.'});
   if(remove){
     await db.prepare('DELETE FROM push_devices WHERE endpoint=? AND user_id=?').run(endpoint,user.id);
