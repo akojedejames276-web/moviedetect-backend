@@ -174,14 +174,17 @@ async function requestManualMembership(user,{plan,currency,term,reference:entere
 export async function applyManualMembership({id,userId,plan,currency,term,reference:entered},onChange){
   const reference=manualReference(entered);
   const approval=typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
+  const invalidReference={status:400,error:'Enter the reference from a confirmed offline payment. Verify Monnify payments in Billing.'};
+  const duplicateReference={status:409,error:'This payment reference has already been recorded. Enter the unique reference from the confirmed receipt.'};
   if(approval){
+    if(entered!==undefined&&!reference)return invalidReference;
     const pending=await memberById.get(id);
     if(!pending?.manual_reference)return {status:404,error:'Membership request not found.'};
     userId=pending.user_id;
   }else if(!Number.isSafeInteger(userId)||userId<1||(plan!==0&&!validManualPlan(plan,currency,term))){
     return {status:400,error:'Choose an existing viewer, a plan, and an access period.'};
   }else if(plan!==0&&!reference){
-    return {status:400,error:'Enter the reference from a confirmed offline payment. Verify Monnify payments in Billing.'};
+    return invalidReference;
   }
   try{
     return await db.transaction(async tx=>{
@@ -189,9 +192,13 @@ export async function applyManualMembership({id,userId,plan,currency,term,refere
       let order=approval?await orderFor(tx,id):null;
       if(approval){
         if(!order?.manual_reference||order.replaced_at)return {status:409,error:'This membership request has been replaced.'};
-        if(order.paid)return {status:200,membership:describe(order)};
+        if(order.paid){
+          if(reference&&reference!==order.manual_reference)return {status:409,error:'This request has already been approved with a different reference.'};
+          return {status:200,membership:describe(order)};
+        }
       }
-      const paidReference=order?.manual_reference||reference;
+      const submittedReference=order?.manual_reference;
+      const paidReference=reference||submittedReference;
       if(order||plan!==0){
         const paymentId='manual:'+paidReference;
         const used=await tx.prepare('SELECT membership_id FROM membership_payments WHERE provider_id=?').get(paymentId);
@@ -200,11 +207,13 @@ export async function applyManualMembership({id,userId,plan,currency,term,refere
           if(!approval&&Number(existing?.user_id)===userId&&existing.plan===plan&&existing.currency===currency&&existing.term===term&&
             !existing.replaced_at&&!describe(existing).expired)
             return {status:200,membership:describe(existing)};
-          return {status:409,error:'This payment reference has already been recorded.'};
+          return duplicateReference;
         }
         order??=await createManualOrder(tx,userId,{plan,currency,term,reference:paidReference});
         if(!await recordPayment(tx,order,0,paymentId))
           throw Object.assign(new Error('Payment reference already recorded'),{code:'MANUAL_PAYMENT_CONFLICT'});
+        if(submittedReference&&submittedReference!==paidReference)
+          await tx.prepare('UPDATE membership_controls SET manual_reference=? WHERE membership_id=?').run(paidReference,order.id);
       }
       const previous=await tx.prepare(memberWithPause+' WHERE m.user_id=? AND m.sandbox=0 AND c.replaced_at IS NULL').all(userId);
       const replace=tx.prepare(`INSERT INTO membership_controls (membership_id,replaced_at) VALUES (?,?)
@@ -215,11 +224,12 @@ export async function applyManualMembership({id,userId,plan,currency,term,refere
       }
       const result=order?describe(await orderFor(tx,order.id)):null;
       await onChange(tx,approval?'Approved manual membership':order?'Assigned '+result.plan+' membership':'Changed membership to Free',
-        'Viewer #'+userId+(order?' · '+order.id:''));
+        'Viewer #'+userId+(order?' · '+order.id:'')+
+        (submittedReference&&submittedReference!==paidReference?' · Submitted reference '+submittedReference+' · Confirmed reference '+paidReference:''));
       return {status:200,membership:result};
     });
   }catch(error){
-    if(error.code==='MANUAL_PAYMENT_CONFLICT')return {status:409,error:'This payment reference has already been recorded.'};
+    if(error.code==='MANUAL_PAYMENT_CONFLICT')return duplicateReference;
     throw error;
   }
 }

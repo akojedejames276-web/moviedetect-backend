@@ -29,6 +29,7 @@ test('Firebase signup checks the Turnstile token before Firebase creates the acc
   const {accountApi}=await import('../accounts.js');
   const {db}=await import('../database.js');
   const {adminApi}=await import('../admin.js');
+  const {billingApi}=await import('../billing.js');
   const req={method:'POST',headers:{'content-type':'application/json'}};
   const check=body=>accountApi(req,{},'/api/auth/signup',async()=>body,(_,status,data)=>({status,data}),[]);
 
@@ -75,6 +76,14 @@ test('Firebase signup checks the Turnstile token before Firebase creates the acc
   assert.equal(accounts.data.rows.length,1);
   const [viewer]=accounts.data.rows;
   assert.equal(viewer.verified_at,null);
+  assert.equal(viewer.account_approved,0);
+  const review={id:viewer.id,approved:true};
+  assert.equal((await adminCall('/api/admin/account-review',review,'')).status,401);
+  assert.equal((await adminCall('/api/admin/account-review',review)).status,200);
+  const reviewed=(await adminCall('/api/admin/accounts?q='+encodeURIComponent(email))).data.rows[0];
+  assert.equal(reviewed.account_approved,1);
+  assert.equal(reviewed.verified_at,null);
+  assert.equal(reviewed.agreement_at,null);
   const assignment={userId:viewer.id,plan:6,currency:'NGN',term:1,reference:'RECEIPT-1001'};
   assert.equal((await adminCall('/api/admin/manual-membership',assignment,'')).status,401);
   const initial=await adminCall('/api/admin/manual-membership',assignment);
@@ -87,6 +96,7 @@ test('Firebase signup checks the Turnstile token before Firebase creates the acc
   assert.deepEqual(await exchange(),{status:200,data:{signedIn:true}});
   assert.ok(session);
   assert.equal((await adminCall('/api/admin/manual-membership',assignment,session)).status,403);
+  assert.equal((await adminCall('/api/admin/account-review',{...review,approved:false},session)).status,403);
   const verified=await adminCall('/api/admin/accounts?q='+encodeURIComponent(email));
   assert.equal(verified.data.rows[0].id,viewer.id);
   assert.ok(verified.data.rows[0].verified_at);
@@ -96,6 +106,39 @@ test('Firebase signup checks the Turnstile token before Firebase creates the acc
   const downgrade=await adminCall('/api/admin/manual-membership',{userId:viewer.id,plan:0});
   assert.deepEqual(downgrade,{status:200,data:{membership:null}});
   assert.equal((await db.prepare('SELECT COUNT(*) AS count FROM membership_controls WHERE replaced_at IS NOT NULL').get()).count,2);
+
+  await t.test('admin can reopen the account review and correct a reused payment reference',async()=>{
+    assert.equal((await adminCall('/api/admin/account-review',{...review,approved:false})).status,200);
+    const reopened=(await adminCall('/api/admin/accounts?q='+encodeURIComponent(email))).data.rows[0];
+    assert.equal(reopened.account_approved,0);
+    assert.equal(reopened.verified_at,verified.data.rows[0].verified_at);
+
+    const submitted=await billingApi({method:'POST',headers:{cookie:session,'content-type':'application/json'}},{},
+      '/api/billing/manual-request',async()=>({plan:4,currency:'NGN',term:1,reference:assignment.reference}),async()=>null,
+      (_,status,data)=>({status,data}));
+    assert.equal(submitted.status,201);
+    const requestId=submitted.data.membership.id;
+    const approve=reference=>adminCall('/api/admin/manual-membership',{id:requestId,reference});
+    const rejected=await approve(assignment.reference);
+    assert.equal(rejected.status,409);
+    assert.match(rejected.data.error,/unique reference/);
+    assert.equal((await db.prepare('SELECT paid FROM memberships WHERE id=?').get(requestId)).paid,0);
+    assert.equal((await approve('MD-TEST-INVALID')).status,400);
+
+    const confirmedReference='VERIFIED-RECEIPT-1003';
+    const approved=await approve(confirmedReference);
+    assert.equal(approved.status,200);
+    assert.equal(approved.data.membership.plan,'Standard');
+    assert.equal(approved.data.membership.paid,1);
+    assert.equal((await approve(confirmedReference)).status,200);
+    assert.equal((await approve('DIFFERENT-RECEIPT')).status,409);
+    const ledger=await db.prepare('SELECT provider_id FROM membership_payments WHERE membership_id=?').all(requestId);
+    assert.deepEqual(ledger.map(item=>item.provider_id),['manual:'+confirmedReference]);
+    const billing=(await adminCall('/api/admin/billing?q='+requestId)).data.rows[0];
+    assert.equal(billing.manual_reference,confirmedReference);
+    const {target}=await db.prepare("SELECT target FROM admin_activity WHERE action='Approved manual membership'").get();
+    assert.ok(target.includes(assignment.reference)&&target.includes(confirmedReference));
+  });
 
   verification={success:true,action:'signin',hostname:'moviedetectai.com.ng'};
   assert.equal((await check({provider:'firebase',humanToken:'fixture-token'})).status,400);

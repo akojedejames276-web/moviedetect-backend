@@ -5,6 +5,7 @@ import { getUser,playbackAgreementVersion,requirePlaybackAgreement } from './acc
 const adminEmails=new Set((process.env.MOVIEDETECT_ADMIN_EMAILS||'').toLowerCase().split(',').map(email=>email.trim()).filter(Boolean));
 const sourceTypes=['nexstream','vidsrc','youtube','mp4','webm','hls'];
 const agreementQueue='agreement:'+playbackAgreementVersion;
+const accountApprovalQueue='account-approval';
 const queues={messages:'messages',feedback:'title_feedback'};
 let initialized;
 function adminSchema(){
@@ -69,16 +70,20 @@ export async function adminApi(req,res,url,{json,readBody,catalog,integrations})
         }else await tx.prepare("DELETE FROM admin_resolution WHERE queue='account-suspension' AND item_id=?").run(id);
         await audit(tx,user.id,body.suspended?'Suspended account':'Restored account',id);
       });
-    }else if(view==='agreement-review'&&Number.isSafeInteger(id)&&id>0&&typeof body.approved==='boolean'){
-      if(!requirePlaybackAgreement)return json(res,503,{error:'Agreement storage is awaiting database setup.'});
+    }else if(['account-review','agreement-review'].includes(view)&&Number.isSafeInteger(id)&&id>0&&typeof body.approved==='boolean'){
+      const agreement=view==='agreement-review';
+      if(agreement&&!requirePlaybackAgreement)return json(res,503,{error:'Agreement storage is awaiting database setup.'});
+      const reviewQueue=agreement?agreementQueue:accountApprovalQueue;
       const reviewed=await db.transaction(async tx=>{
-        if(!await tx.prepare('SELECT user_id FROM playback_agreements WHERE user_id=? AND version=?').get(id,playbackAgreementVersion))return false;
-        if(body.approved)await tx.prepare('INSERT INTO admin_resolution (queue,item_id) VALUES (?,?) ON CONFLICT DO NOTHING').run(agreementQueue,id);
-        else await tx.prepare('DELETE FROM admin_resolution WHERE queue=? AND item_id=?').run(agreementQueue,id);
-        await audit(tx,user.id,body.approved?'Approved playback agreement':'Reopened playback agreement',id);
+        const entry=agreement?await tx.prepare('SELECT user_id FROM playback_agreements WHERE user_id=? AND version=?').get(id,playbackAgreementVersion):
+          await tx.prepare('SELECT id FROM users WHERE id=?').get(id);
+        if(!entry)return false;
+        if(body.approved)await tx.prepare('INSERT INTO admin_resolution (queue,item_id) VALUES (?,?) ON CONFLICT DO NOTHING').run(reviewQueue,id);
+        else await tx.prepare('DELETE FROM admin_resolution WHERE queue=? AND item_id=?').run(reviewQueue,id);
+        await audit(tx,user.id,(body.approved?'Approved ':'Reopened ')+(agreement?'playback agreement':'account review'),id);
         return true;
       });
-      if(!reviewed)return json(res,404,{error:'The current agreement has not been signed.'});
+      if(!reviewed)return json(res,404,{error:agreement?'The current agreement has not been signed.':'Viewer not found.'});
     }else if(view==='account-name'&&Number.isSafeInteger(id)&&id>0&&typeof body.name==='string'&&body.name.trim()&&body.name.trim().length<=100){
       const changed=await db.transaction(async tx=>{
         const row=await tx.prepare('UPDATE users SET name=? WHERE id=? RETURNING id').get(body.name.trim(),id);
@@ -137,13 +142,15 @@ export async function adminApi(req,res,url,{json,readBody,catalog,integrations})
     case 'accounts': {
       const accepted=requirePlaybackAgreement?`(SELECT a.accepted_at FROM playback_agreements a WHERE a.user_id=u.id AND a.version=?)`:'NULL';
       rows=await db.prepare(`SELECT u.id,u.name,u.email,p.verified_at,${accepted} AS agreement_at,r.item_id AS approved,
+        CASE WHEN ar.item_id IS NULL THEN 0 ELSE 1 END AS account_approved,
         CASE WHEN s.item_id IS NULL THEN 0 ELSE 1 END AS suspended,
         (SELECT COUNT(*) FROM memberships m WHERE m.user_id=u.id AND m.paid>0 AND m.sandbox=0) AS paid_orders
         FROM users u LEFT JOIN account_profiles p ON p.user_id=u.id
         LEFT JOIN admin_resolution r ON r.queue=? AND r.item_id=u.id
+        LEFT JOIN admin_resolution ar ON ar.queue=? AND ar.item_id=u.id
         LEFT JOIN admin_resolution s ON s.queue='account-suspension' AND s.item_id=u.id
         WHERE LOWER(u.email) LIKE ? OR LOWER(u.name) LIKE ? ORDER BY u.id DESC LIMIT 26 OFFSET ?`)
-        .all(...(requirePlaybackAgreement?[playbackAgreementVersion]:[]),agreementQueue,match,match,offset);
+        .all(...(requirePlaybackAgreement?[playbackAgreementVersion]:[]),agreementQueue,accountApprovalQueue,match,match,offset);
       break;
     }
     case 'billing':
