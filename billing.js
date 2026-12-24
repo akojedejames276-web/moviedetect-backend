@@ -144,7 +144,7 @@ function manualReference(value){
 }
 const validManualPlan=(plan,currency,term)=>subscriptionTiers.some(tier=>tier.id===plan)&&validPlan(plan,currency,false,term);
 const orderFor=(tx,id)=>tx.prepare(memberWithPause+' WHERE m.id=?').get(id);
-const lockViewer=(tx,id)=>tx.prepare('UPDATE users SET id=id WHERE id=? RETURNING id').get(id);
+const lockViewer=(tx,id)=>tx.prepare('SELECT id FROM users WHERE id=?'+(process.env.DATABASE_URL?' FOR NO KEY UPDATE':'')).get(id);
 
 async function createManualOrder(tx,userId,{plan,currency,term,reference}){
   const id=randomUUID();
@@ -178,8 +178,10 @@ export async function applyManualMembership({id,userId,plan,currency,term,refere
     const pending=await memberById.get(id);
     if(!pending?.manual_reference)return {status:404,error:'Membership request not found.'};
     userId=pending.user_id;
-  }else if(!Number.isSafeInteger(userId)||userId<1||(plan!==0&&(!reference||!validManualPlan(plan,currency,term)))){
-    return {status:400,error:'Choose a viewer and plan. Paid plans require a payment reference.'};
+  }else if(!Number.isSafeInteger(userId)||userId<1||(plan!==0&&!validManualPlan(plan,currency,term))){
+    return {status:400,error:'Choose an existing viewer, a plan, and an access period.'};
+  }else if(plan!==0&&!reference){
+    return {status:400,error:'Enter the reference from a confirmed offline payment. Verify Monnify payments in Billing.'};
   }
   try{
     return await db.transaction(async tx=>{

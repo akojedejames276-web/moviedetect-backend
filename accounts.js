@@ -1,6 +1,6 @@
 import { indexedTitle } from './catalog-index.js';
 import { tvmazeCatalogTitle } from './tvmaze.js';
-import { verifyHuman } from './human-verification.js';
+import { issueSignupProof,validSignupProof,verifyHuman } from './human-verification.js';
 import { firebaseIdentity,webConfig } from './firebase-service.js';
 import { startSupabaseRecovery,completeSupabaseRecovery,supabasePasswordAuth } from './supabase-auth.js';
 import { db } from './database.js';
@@ -83,18 +83,27 @@ export async function accountApi(req,res,path,readBody,json,titles) {
   if(path==='/api/auth/firebase/session'&&req.method==='POST'){
     if(!webConfig)return json(res,503,{error:'Firebase is awaiting configuration.'});
     if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return json(res,415,{error:'Expected a JSON request.'});
-    const {idToken}=await readBody(req);
-    const identity=await firebaseIdentity(idToken);
+    const {idToken,registration=false,signupProof}=await readBody(req);
+    const identity=await firebaseIdentity(idToken,{allowPendingEmail:registration===true});
     if(!identity)return json(res,401,{error:'Verify your email or sign in again with Firebase.'});
+    if(identity.pending&&(!validEmail(identity.email)||!validSignupProof(identity.email,signupProof)))
+      return json(res,400,{error:'Complete the human verification and submit the signup form again.'});
     const current=await getUser(req);
-    const {uid,email,name}=identity;
+    const {uid,email,emailVerified,pending,name}=identity;
     const linkConflict=new Error('Firebase identity link conflict');
     const userId=await db.transaction(async tx=>{
-      const linked=await tx.prepare('SELECT user_id FROM firebase_accounts WHERE uid=?').get(uid);
-      if(linked)return linked.user_id;
+      const linked=await tx.prepare(`SELECT u.id,u.email,p.verified_at FROM firebase_accounts f
+        JOIN users u ON u.id=f.user_id LEFT JOIN account_profiles p ON p.user_id=u.id WHERE f.uid=?`).get(uid);
+      if(linked){
+        if(!linked.verified_at&&linked.email!==email&&!linked.email.endsWith('@firebase.invalid'))return null;
+        if(emailVerified&&linked.email===email&&!linked.verified_at)
+          await tx.prepare('INSERT INTO account_profiles (user_id,verified_at) VALUES (?,?) ON CONFLICT (user_id) DO UPDATE SET verified_at=excluded.verified_at')
+            .run(linked.id,new Date().toISOString());
+        return linked.id;
+      }
       const address=email||'phone-'+digest(uid)+'@firebase.invalid';
       let account=await tx.prepare('SELECT id FROM users WHERE email=?').get(address);
-      if(account&&(!email||current?.id!==account.id))return null;
+      if(account&&(!emailVerified||current?.id!==account.id))return null;
       if(!account){
         const display=(typeof name==='string'&&name.trim().slice(0,100))||'MovieDetect viewer';
         account=await tx.prepare('INSERT INTO users (email,name,salt,password) VALUES (?,?,?,?) ON CONFLICT DO NOTHING RETURNING id')
@@ -103,7 +112,7 @@ export async function accountApi(req,res,path,readBody,json,titles) {
       }
       const row=await tx.prepare('INSERT INTO firebase_accounts (uid,user_id) VALUES (?,?) ON CONFLICT DO NOTHING RETURNING user_id').get(uid,account.id);
       if(!row)throw linkConflict;
-      if(email)await tx.prepare('INSERT INTO account_profiles (user_id,verified_at) VALUES (?,?) ON CONFLICT (user_id) DO UPDATE SET verified_at=excluded.verified_at')
+      if(emailVerified)await tx.prepare('INSERT INTO account_profiles (user_id,verified_at) VALUES (?,?) ON CONFLICT (user_id) DO UPDATE SET verified_at=excluded.verified_at')
         .run(account.id,new Date().toISOString());
       return row.user_id;
     }).catch(error=>{
@@ -112,6 +121,7 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     });
     if(!userId)return json(res,409,{error:'Sign in to your existing MovieDetect account first, then return here to link Firebase using the same verified email.'});
     if(await isSuspended(userId))return json(res,403,{error:'This MovieDetectAI account is suspended.'});
+    if(pending)return json(res,200,{verificationRequired:true});
     await beginSession(req,res,userId);
     return json(res,200,{signedIn:true});
   }
@@ -132,7 +142,9 @@ export async function accountApi(req,res,path,readBody,json,titles) {
     }catch{return json(res,503,{error:'Human verification is temporarily unavailable.'});}
     if(humanAction==='signup'&&accountFields.provider==='firebase'){
       if(!webConfig)return json(res,503,{error:'Firebase is awaiting configuration.'});
-      return json(res,200,{humanVerified:true});
+      const email=typeof accountFields.email==='string'?accountFields.email.trim().toLowerCase():'';
+      if(accountFields.email!==undefined&&!validEmail(email))return json(res,400,{error:'Enter a valid email address.'});
+      return json(res,200,email?{humanVerified:true,signupProof:issueSignupProof(email)}:{humanVerified:true});
     }
   }
   if(path==='/api/auth/playback-agreement'){

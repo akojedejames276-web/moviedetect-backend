@@ -24,15 +24,17 @@ if(config && (emulator || credentials || process.env.GOOGLE_APPLICATION_CREDENTI
     ...(emulator?{emulatorUrl:'http://'+authEmulator}:{})};
 }
 export {webConfig};
-export async function firebaseIdentity(idToken){
+export async function firebaseIdentity(idToken,{allowPendingEmail=false}={}){
   if(!app||typeof idToken!=='string')return null;
   try{
     const token=await getAuth(app).verifyIdToken(idToken,true);
     if(!['password','google.com','phone'].includes(token.firebase.sign_in_provider) ||
        Date.now()/1000-token.auth_time>300)return null;
-    const email=token.email_verified&&token.email?token.email.toLowerCase():null;
+    const emailVerified=Boolean(token.email_verified&&token.email);
+    const pending=allowPendingEmail&&token.firebase.sign_in_provider==='password'&&token.email&&!emailVerified;
+    const email=emailVerified||pending?token.email.toLowerCase():null;
     if(!email&&token.firebase.sign_in_provider!=='phone')return null;
-    return {uid:token.uid,email,name:token.name};
+    return {uid:token.uid,email,emailVerified,pending:Boolean(pending),name:token.name};
   }catch{return null;}
 }
 export async function firebasePreferences(uid,prefs){
