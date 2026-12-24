@@ -113,9 +113,10 @@ test('Firebase signup checks the Turnstile token before Firebase creates the acc
     assert.equal(reopened.account_approved,0);
     assert.equal(reopened.verified_at,verified.data.rows[0].verified_at);
 
-    const submitted=await billingApi({method:'POST',headers:{cookie:session,'content-type':'application/json'}},{},
-      '/api/billing/manual-request',async()=>({plan:4,currency:'NGN',term:1,reference:assignment.reference}),async()=>null,
+    const submitManualRequest=reference=>billingApi({method:'POST',headers:{cookie:session,'content-type':'application/json'}},{},
+      '/api/billing/manual-request',async()=>({plan:4,currency:'NGN',term:1,reference}),async()=>null,
       (_,status,data)=>({status,data}));
+    const submitted=await submitManualRequest(assignment.reference);
     assert.equal(submitted.status,201);
     const requestId=submitted.data.membership.id;
     const approve=reference=>adminCall('/api/admin/manual-membership',{id:requestId,reference});
@@ -138,6 +139,23 @@ test('Firebase signup checks the Turnstile token before Firebase creates the acc
     assert.equal(billing.manual_reference,confirmedReference);
     const {target}=await db.prepare("SELECT target FROM admin_activity WHERE action='Approved manual membership'").get();
     assert.ok(target.includes(assignment.reference)&&target.includes(confirmedReference));
+
+    const second=await submitManualRequest(assignment.reference);
+    assert.equal(second.status,201);
+    const secondId=second.data.membership.id;
+    const confirmation={id:secondId,confirmedOffline:true};
+    assert.equal((await adminCall('/api/admin/manual-membership',confirmation,session)).status,403);
+    const noReceipt=await adminCall('/api/admin/manual-membership',confirmation);
+    assert.equal(noReceipt.status,200);
+    assert.equal(noReceipt.data.membership.active,true);
+    assert.equal((await adminCall('/api/admin/manual-membership',confirmation)).status,200);
+    const internalId='MD-ADMIN-'+secondId.toUpperCase();
+    const approvedLedger=await db.prepare('SELECT provider_id FROM membership_payments WHERE membership_id=?').all(secondId);
+    assert.deepEqual(approvedLedger.map(item=>item.provider_id),['manual:'+internalId]);
+    const [approval]=await db.prepare("SELECT target FROM admin_activity WHERE action='Approved manual membership' AND target LIKE ?")
+      .all('%Admin confirmation '+internalId);
+    assert.ok(approval.target.includes('Submitted reference '+assignment.reference));
+    assert.equal((await submitManualRequest(internalId)).status,400);
   });
 
   verification={success:true,action:'signin',hostname:'moviedetectai.com.ng'};

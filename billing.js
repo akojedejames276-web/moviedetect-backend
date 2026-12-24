@@ -138,9 +138,11 @@ export async function accessGranted(user,required){
     return state.active && !state.sandbox && [required,'all'].includes(state.planKey);
   }));
 }
+const adminApprovalPrefix='MD-ADMIN-';
 function manualReference(value){
   const reference=typeof value==='string'?value.trim().toUpperCase():'';
-  return /^[A-Z0-9][A-Z0-9 ._:/|#-]{2,119}$/.test(reference)&&!/^(?:MD-(?:TEST|LIVE)-|MNFY\|)/.test(reference)?reference:null;
+  return /^[A-Z0-9][A-Z0-9 ._:/|#-]{2,119}$/.test(reference)&&
+    !reference.startsWith(adminApprovalPrefix)&&!/^(?:MD-(?:TEST|LIVE)-|MNFY\|)/.test(reference)?reference:null;
 }
 const validManualPlan=(plan,currency,term)=>subscriptionTiers.some(tier=>tier.id===plan)&&validPlan(plan,currency,false,term);
 const orderFor=(tx,id)=>tx.prepare(memberWithPause+' WHERE m.id=?').get(id);
@@ -171,9 +173,10 @@ async function requestManualMembership(user,{plan,currency,term,reference:entere
   });
 }
 
-export async function applyManualMembership({id,userId,plan,currency,term,reference:entered},onChange){
+export async function applyManualMembership({id,userId,plan,currency,term,reference:entered,confirmedOffline},onChange){
   const reference=manualReference(entered);
   const approval=typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
+  const adminConfirmed=approval&&confirmedOffline===true&&entered===undefined;
   const invalidReference={status:400,error:'Enter the reference from a confirmed offline payment. Verify Monnify payments in Billing.'};
   const duplicateReference={status:409,error:'This payment reference has already been recorded. Enter the unique reference from the confirmed receipt.'};
   if(approval){
@@ -198,7 +201,7 @@ export async function applyManualMembership({id,userId,plan,currency,term,refere
         }
       }
       const submittedReference=order?.manual_reference;
-      const paidReference=reference||submittedReference;
+      const paidReference=adminConfirmed?adminApprovalPrefix+order.id.toUpperCase():reference||submittedReference;
       if(order||plan!==0){
         const paymentId='manual:'+paidReference;
         const used=await tx.prepare('SELECT membership_id FROM membership_payments WHERE provider_id=?').get(paymentId);
@@ -225,7 +228,8 @@ export async function applyManualMembership({id,userId,plan,currency,term,refere
       const result=order?describe(await orderFor(tx,order.id)):null;
       await onChange(tx,approval?'Approved manual membership':order?'Assigned '+result.plan+' membership':'Changed membership to Free',
         'Viewer #'+userId+(order?' · '+order.id:'')+
-        (submittedReference&&submittedReference!==paidReference?' · Submitted reference '+submittedReference+' · Confirmed reference '+paidReference:''));
+        (submittedReference&&submittedReference!==paidReference?' · Submitted reference '+submittedReference+
+          (adminConfirmed?' · Admin confirmation ':' · Confirmed reference ')+paidReference:''));
       return {status:200,membership:result};
     });
   }catch(error){
